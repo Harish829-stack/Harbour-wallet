@@ -1,0 +1,12 @@
+# Used by BuildKit for infra/demo-allinone/Dockerfile only (build context = harbour-wallet-v3/).
+# Allow-list: the backend source and this folder. Secrets and local state never enter the image.
+*
+!apps/backend/
+!infra/demo-allinone/
+apps/backend/.env
+apps/backend/.env.*
+apps/backend/.hbdevice.json
+apps/backend/dump.rdb
+apps/backend/bin/
+apps/backend/deploy/postgres/certs/
+apps/backend/**/*_test.go

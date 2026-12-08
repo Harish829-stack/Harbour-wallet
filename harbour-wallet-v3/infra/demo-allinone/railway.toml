@@ -1,0 +1,12 @@
+# DEMO ONLY. Root directory: harbour-wallet-v3   Config as code file path: /harbour-wallet-v3/infra/demo-allinone/railway.toml
+# Variables: ADDRESS_LINK_ENCRYPTION_KEY (required) + your provider keys   Volume: mount at /data   Public domain: yes
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "infra/demo-allinone/Dockerfile"
+
+[deploy]
+healthcheckPath = "/healthz"
+# First boot initialises Postgres and runs every migration.
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
