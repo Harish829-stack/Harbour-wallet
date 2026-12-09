@@ -24,8 +24,27 @@ const rpcReply = (id: unknown, body: Record<string, unknown>, status = 200) =>
 export const UNSERVED_RETRY_MS = 10 * 60_000;
 const unserved = new Map<string, number>();
 export const isUnserved = (chain: string, now = Date.now()): boolean => { const t = unserved.get(chain); if (t === undefined) return false; if (now < t) return true; unserved.delete(chain); return false; };
-export const markUnserved = (chain: string, now = Date.now()): void => { unserved.set(chain, now + UNSERVED_RETRY_MS); };
+export const markUnserved = (chain: string, now = Date.now()): void => { unserved.set(chain, now + UNSERVED_RETRY_MS); persistUnserved(); };
 export const resetUnservedForTests = (): void => { unserved.clear(); };
+// The MV3 service worker is stopped after ~30 s idle, which emptied the map and re-sent the refused request on every wake (763 gateway 404s
+// and 70 RPC 404s in a day on the 2026-12-09 Railway logs). The marks are kept in session storage (cleared when the browser closes).
+const UNSERVED_KEY = 'hb:unserved:v1';
+const sessionArea = (): any => (globalThis as any).chrome?.storage?.session;
+function persistUnserved(): void {
+  try { const a = sessionArea(); if (a) void a.set({ [UNSERVED_KEY]: Object.fromEntries(unserved) }).catch(() => {}); } catch { /* best effort */ }
+}
+async function hydrateUnserved(): Promise<void> {
+  try {
+    const a = sessionArea(); if (!a) return;
+    const saved = (await a.get(UNSERVED_KEY))?.[UNSERVED_KEY];
+    const now = Date.now();
+    if (saved && typeof saved === 'object') for (const [k, t] of Object.entries(saved)) if (typeof t === 'number' && t > now && !unserved.has(k)) unserved.set(k, t);
+  } catch { /* best effort */ }
+}
+// Gateway paths the backend refused with 404 `unavailable` (provider not configured or network not enabled there, e.g. /alchemy/1/rpc with
+// ENABLED_CHAINS=sepolia,base-sepolia). Callers already fall back to public endpoints on a non-2xx; this only stops re-asking.
+const gwKey = (url: string): string => `gw:${url.slice(HB_API_URL.length).split(/[?#]/)[0]}`;
+const gwRefused = (): Response => new Response(JSON.stringify({ error: { code: 'unavailable', message: 'This service is not available.', retryable: false } }), { status: 404, headers: { 'Content-Type': 'application/json' } });
 /** Public JSON-RPC endpoints of a backend chain name (registered by the runtime; empty = no fallback). Never Harbour API URLs. */
 let publicRpcOf: (chain: string) => string[] = () => [];
 export const setPublicRpcResolver = (f: (chain: string) => string[]): void => { publicRpcOf = f; };
@@ -77,7 +96,16 @@ export async function harbourGateway(url: string, init: RequestInit | undefined,
   const body = init?.body == null ? undefined : typeof init.body === 'string' ? init.body : null;
   if (body === null || (method !== 'GET' && method !== 'POST')) return base(url, init); // unsupported shape: let it fail visibly
   const accept = new Headers(init?.headers).get('accept');
-  try { return await signedRequest(method, url.slice(HB_API_URL.length), body, accept ? { accept } : {}, init?.signal ?? undefined); }
+  const key = gwKey(url);
+  if (isUnserved(key)) return gwRefused();
+  try {
+    const res = await signedRequest(method, url.slice(HB_API_URL.length), body, accept ? { accept } : {}, init?.signal ?? undefined);
+    if (res.status === 404) {
+      const code = await res.clone().json().then((b: any) => b?.error?.code).catch(() => undefined);
+      if (code === 'unavailable') markUnserved(key);
+    }
+    return res;
+  }
   catch (e: any) {
     if (init?.signal?.aborted) throw e;
     return new Response(JSON.stringify({ error: { code: 'unavailable', message: e instanceof HarbourApiError ? e.message : 'This service is temporarily unavailable. Please try again.', retryable: true } }), { status: 503, headers: { 'Content-Type': 'application/json' } });
@@ -104,6 +132,7 @@ let installed = false;
 /** Call first thing in the service worker, before any other fetch wrapper. */
 export function installHarbourFetch(): void {
   if (installed) return; installed = true;
+  void hydrateUnserved();
   const base = globalThis.fetch.bind(globalThis);
   setRawFetch(base);
   globalThis.fetch = makeHarbourFetch(base);

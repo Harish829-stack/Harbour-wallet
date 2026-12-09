@@ -7,10 +7,10 @@ import { addressFor, fetchNativeBalance } from '../../core/chains/adapters';
 import { getRpcUrls } from '../../core/chains/rpcUrls';
 import { solanaRpcUrl } from '../../core/rpc';
 import { openActiveKeys } from '../keys';
-import { activeInfo, earnAvailability, withCoinKey } from './earnKeys';
+import { activeInfo, earnAvailability, earnChainAllowed, withCoinKey } from './earnKeys';
 import { estimatePlan, runPlan } from './earnEvm';
 import type { StakeAction, StakeListItem, Position, StakeAssetDef, Validator } from '../../core/staking/types';
-import { stakingAsset } from '../../core/staking/registry';
+import { stakingAsset, STAKING_ASSETS } from '../../core/staking/registry';
 import { loadDetails, loadList, toRaw, type StakeEnv, type StakeDetails } from '../../core/staking/service';
 import { broadcastCosmos, cosmosFee, fetchCosmosBalance, fetchCosmosSigningContext, signCosmos, validAddress, type CosmosOp } from '../../core/staking/cosmos';
 import { isSolAddress, sendSolana, signSolanaStake, solRpc, solanaBlockhash } from '../../core/staking/solana';
@@ -68,7 +68,7 @@ async function nativeBalance(def: StakeAssetDef, address: string, denom?: string
 async function buildPlan(ctx: HandlerCtx, req: Req): Promise<Plan> {
   const info = await ready(ctx);
   const def = stakingAsset(req.chainId); const chain = chainById(req.chainId);
-  if (!def || !chain) throw bad('Staking is not available for this network', 'unsupported');
+  if (!def || !chain || !earnChainAllowed(info, chain)) throw bad('Staking is not available for this network', 'unsupported');
   if (!ACTIONS.includes(req.action)) throw bad('Unknown action');
   const address = addressFor(chain, info.addresses); if (!address) throw bad('No address for this network', 'no_address');
   const e = env();
@@ -318,7 +318,9 @@ const earnList: Handler = async (msg, ctx) => {
     const cached = await local.get<{ scope: string; fetchedAt: number; items: StakeListItem[] }>(LIST_KEY);
     const mine = cached?.scope === scope ? cached : undefined;
     if (mine && !msg.refresh && Date.now() - mine.fetchedAt < LIST_TTL) return { ok: true, items: mine.items, fetchedAt: mine.fetchedAt, stale: false };
-    const items = await loadList(env(), (chain) => addressFor(chain, info.addresses));
+    // An imported private key lists only the networks it has an account on; a seed phrase lists every network.
+    const only = info.walletType === 'mnemonic' ? undefined : STAKING_ASSETS.filter((d) => earnChainAllowed(info, chainById(d.chainId))).map((d) => d.chainId);
+    const items = only && only.length === 0 ? [] : await loadList(env(), (chain) => addressFor(chain, info.addresses), only);
     const prev = new Map((mine?.items ?? []).map((i) => [i.chainId, i]));
     const merged = items.map((i) => (i.error && prev.has(i.chainId) && !prev.get(i.chainId)!.error ? { ...prev.get(i.chainId)!, stale: true } : i));
     const allFailed = merged.every((i) => i.error || i.stale);
@@ -330,7 +332,7 @@ const earnList: Handler = async (msg, ctx) => {
 const earnDetails: Handler = async (msg, ctx) => {
   try {
     const info = await ready(ctx); const def = stakingAsset(String(msg.chainId)); const chain = def && chainById(def.chainId);
-    if (!def || !chain) return fail('Staking is not available for this network', 'unsupported');
+    if (!def || !chain || !earnChainAllowed(info, chain)) return fail('Staking is not available for this network', 'unsupported');
     const address = addressFor(chain, info.addresses); const d = await loadDetails(env(), def.chainId, address);
     let balance = '0'; try { balance = (await nativeBalance(def, address, d.bondDenom)).toString(); } catch { /* shown as unknown */ }
     const { family, minStake, lockDays, claimableRewards, supportsRedelegate, protocol, symbol, decimals } = def;

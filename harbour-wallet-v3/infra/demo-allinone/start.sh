@@ -242,6 +242,13 @@ pass VAPID_PUBLIC_KEY POW_DIFFICULTY ALCHEMY_API_KEY LIFI_API_KEY UNISWAP_API_KE
 E+=(COINGECKO_PLAN="${COINGECKO_PLAN:-demo}")
 go_svc api "$BIN/api" -config "$CFG"
 
+# nginx (the only public listener) and the api come up before the indexer: the indexer probes its own public URL
+# (WEBHOOK_PUBLIC_URL/healthz) at start, and an api that is not listening yet made it fall back to polling every address.
+sed "s/__PORT__/$PORT/g" "$DEMO/nginx.conf.template" >"$RUN/nginx.conf"
+supervise nginx harbour nginx -e stderr -c "$RUN/nginx.conf" -g 'daemon off;'
+if enabled api; then wait_port api 18080 90; fi
+wait_port nginx "$PORT" 30
+
 base_env
 E+=(INDEXER_ADDR=127.0.0.1:18083 POSTGRES_URL="$(pg harbour_indexer "$PG_PW_INDEXER" 4)"
     RPC_GATEWAY_URL=http://127.0.0.1:18081 NATS_URL="nats://indexer:${NATS_PW_INDEXER}@127.0.0.1:14222"
@@ -278,11 +285,6 @@ E+=(POSTGRES_URL="$(pg harbour_notifier "$PG_PW_NOTIFIER" 2)" REDIS_URL="redis:/
 pass VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT FCM_CREDENTIALS_FILE
 go_svc notifier "$BIN/notifier" -config "$CFG"
 
-# ---- 5. nginx: the only public listener -----------------------------------------------------------------------------
-sed "s/__PORT__/$PORT/g" "$DEMO/nginx.conf.template" >"$RUN/nginx.conf"
-supervise nginx harbour nginx -e stderr -c "$RUN/nginx.conf" -g 'daemon off;'
-if enabled api; then wait_port api 18080 90; fi
-wait_port nginx "$PORT" 30
 log "ready on :$PORT  (api /v1, realtime ${REALTIME_PUBLIC_URL}, webhooks ${WEBHOOK_PUBLIC_URL:-<not set>}/webhooks/...)"
 
 # Keep PID 1's child alive; the TERM trap runs shutdown().
