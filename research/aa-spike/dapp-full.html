@@ -17,7 +17,7 @@ table{border-collapse:collapse;width:100%} td{padding:2px} td input{width:100%;b
 </style></head><body>
 <h1>Harbour smart account full test dApp</h1>
 <div class="banner">Testnets only: every button refuses to run unless both the wallet and the RPC below are on Sepolia or Base Sepolia.
-What leaves this tab: wallet requests go to <code>window.ethereum</code>; on-chain reads and the session key's own transactions go to the public RPC shown below;
+What leaves this tab: wallet requests go to Harbour (found through EIP-6963, never another installed wallet); on-chain reads and the session key's own transactions go to the public RPC shown below;
 the free-transaction lookup goes to Blockscout. The session key lives only in this tab's memory: it is never saved, logged or shown (only its address), and a reload drops it.
 Never paste a real key anywhere on this page.</div>
 <script>
@@ -105,7 +105,16 @@ let grant = null;
 
 const link = (label, url) => { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = label; out.append(a, document.createTextNode('\n')); out.scrollTop = out.scrollHeight; };
 const txLink = (hash, cid = chainId) => link('  ↗ ' + hash, CHAINS[cid].explorer + '/tx/' + hash);
-const eth = () => { if (!window.ethereum) throw new Error('No window.ethereum. Install Harbour, unlock it and reload this page (it must be opened over https).'); return window.ethereum; };
+// Wallet pick: Harbour's EIP-6963 announcement (rdns app.harbourwallet) wins, so other installed wallets (MetaMask, Phantom, Trust...)
+// that claim window.ethereum are never used by mistake. window.ethereum is only a fallback when Harbour does not announce itself.
+let harbourProvider = null;
+const pickHarbour = (e) => { const d = e?.detail; if (d?.info?.rdns === 'app.harbourwallet' && d.provider && !harbourProvider) { harbourProvider = d.provider; wire(harbourProvider); } };
+window.addEventListener('eip6963:announceProvider', pickHarbour);
+const eth = () => {
+  if (harbourProvider) return harbourProvider;
+  if (window.ethereum?.isHarbour) return window.ethereum;
+  throw new Error('Harbour was not found in this browser. Install Harbour, unlock it and reload this page.');
+};
 const req = async (method, params) => { try { const r = await eth().request({ method, params }); log('→', method, '\n ', r); return { ok: true, r }; } catch (e) { log('✗', method, '\n  code', e.code, '-', e.message); return { ok: false, e }; } };
 
 // ---------- testnet guard + public RPC ----------
@@ -152,10 +161,13 @@ on('sepolia', async () => { await req('wallet_switchEthereumChain', [{ chainId: 
 on('base', async () => { await req('wallet_switchEthereumChain', [{ chainId: '0x14a34' }]); });
 on('refresh', refresh);
 on('caps', async () => { await need(); await req('wallet_getCapabilities', [account]); });
-if (window.ethereum?.on) {
-  window.ethereum.on('accountsChanged', (a) => { account = a?.[0] ?? null; log('event accountsChanged', account); if (account) refresh().catch((e) => log('✗', e.message)); });
-  window.ethereum.on('chainChanged', (c) => { log('event chainChanged', c); refresh().catch((e) => log('✗', e.message)); });
+function wire(p) {
+  if (!p?.on) return;
+  p.on('accountsChanged', (a) => { account = a?.[0] ?? null; log('event accountsChanged', account); if (account) refresh().catch((e) => log('✗', e.message)); });
+  p.on('chainChanged', (c) => { log('event chainChanged', c); refresh().catch((e) => log('✗', e.message)); });
 }
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+if (!harbourProvider && window.ethereum?.isHarbour) wire(window.ethereum);
 
 // ---------- 2. batch ETH send ----------
 const renumber = () => [...$('calls').querySelectorAll('tr')].forEach((tr, i) => { tr.firstChild.textContent = i + 1; });

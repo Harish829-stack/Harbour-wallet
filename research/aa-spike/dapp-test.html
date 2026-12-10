@@ -7,7 +7,7 @@ input{padding:6px;margin:2px 4px 2px 0} #out{background:#111;color:#ddd;padding:
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:4px} .note{color:#666;font-size:12px}
 </style></head><body>
 <h1>Harbour smart account test dApp</h1>
-<p class="note">Testnets only (Sepolia / Base Sepolia). Nothing here talks to any server: every button calls <code>window.ethereum</code> in this tab.</p>
+<p class="note">Testnets only (Sepolia / Base Sepolia). Nothing here talks to any server: every button calls Harbour (picked through EIP-6963) in this tab.</p>
 <h2>1. Connect and network</h2>
 <div class="row"><button id="connect">Connect</button><button id="sepolia">Switch to Sepolia</button><button id="base">Switch to Base Sepolia</button><button id="state">Show account / chain</button></div>
 <h2>2. EIP-5792 batches (needs the smart account ON)</h2>
@@ -21,7 +21,10 @@ input{padding:6px;margin:2px 4px 2px 0} #out{background:#111;color:#ddd;padding:
 <script>
 const out = document.getElementById('out'); let account = null, lastId = null;
 const log = (...a) => { out.textContent += a.map((x) => typeof x === 'string' ? x : JSON.stringify(x, (k, v) => typeof v === 'bigint' ? v.toString() : v, 2)).join(' ') + '\n'; out.scrollTop = out.scrollHeight; };
-const eth = () => { if (!window.ethereum) { log('No window.ethereum. Is the Harbour extension installed and is this page http://localhost or https?'); throw new Error('no provider'); } return window.ethereum; };
+let harbourProvider = null;
+window.addEventListener('eip6963:announceProvider', (e) => { if (e?.detail?.info?.rdns === 'app.harbourwallet' && e.detail.provider && !harbourProvider) harbourProvider = e.detail.provider; });
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+const eth = () => { const p = harbourProvider ?? (window.ethereum?.isHarbour ? window.ethereum : null); if (!p) { log('Harbour was not found in this browser. Install Harbour, unlock it and reload this page.'); throw new Error('no provider'); } return p; };
 const req = async (method, params) => { try { const r = await eth().request({ method, params }); log('→', method, '\n ', r); return { ok: true, r }; } catch (e) { log('✗', method, '\n  code', e.code, '-', e.message); return { ok: false, e }; } };
 const hex = (n) => '0x' + BigInt(n).toString(16);
 const wei = (eth) => { const [i, f = ''] = String(eth).split('.'); return BigInt(i || '0') * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18)); };

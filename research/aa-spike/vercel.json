@@ -5,7 +5,7 @@
   "installCommand": null,
   "outputDirectory": ".",
   "cleanUrls": true,
-  "rewrites": [{ "source": "/", "destination": "/dapp-full.html" }],
+  "rewrites": [{ "source": "/", "destination": "/dapp-full" }],
   "headers": [
     {
       "source": "/(.*)",
