@@ -15,6 +15,9 @@ type Summary = { requestId: string; kind: 'enable' | 'revoke' | 'revokeGrant'; c
 type Grant = { id: string; origin: string; chainId: number; network: string; symbol: string; sessionKey: string; type: string; allowance: string; token: string | null; expiry: number; status: 'active' | 'expired' | 'revoked' };
 const amountOf = (g: { allowance: string; token?: string | null; symbol?: string }) => { try { const v = BigInt(g.allowance); if (g.token) return `${v} units of token ${short(g.token)}`; const w = 10n ** 18n; const frac = (v % w).toString().padStart(18, '0').replace(/0+$/, ''); return `${v / w}${frac ? '.' + frac : ''} ${g.symbol ?? ''}`.trim(); } catch { return '?'; } };
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
+/** Harbour's hosted smart-account test dApp (research/aa-spike on Vercel). Testnets only; it never receives anything secret. */
+export const TEST_DAPP_URL = 'https://harbour-smart-account-dapp.vercel.app/';
+const openTestDapp = () => { window.open(TEST_DAPP_URL, '_blank', 'noopener,noreferrer'); };
 
 export const SmartAccountSection: React.FC<{ c: Ctx; walletId: string }> = ({ c, walletId }) => {
   const [rows, setRows] = useState<Status[]>([]); const [grants, setGrants] = useState<Grant[]>([]); const [sum, setSum] = useState<Summary | null>(null);
@@ -59,6 +62,7 @@ export const SmartAccountSection: React.FC<{ c: Ctx; walletId: string }> = ({ c,
         </div>
       ))}
     </Group>
+    {rows.some((r) => r.state === 'pinned' && r.flagOn !== false) && <div data-testid="smart-account-test-dapp" style={{ marginBottom: 8 }}><Btn variant="ghost" onClick={openTestDapp} style={{ marginTop: 0 }}>Test smart account in dApp ↗</Btn></div>}
     <Note>{rows.some((r) => r.flagOn === false) ? 'Smart accounts are switched off by Harbour for now. You can still turn this account back into a normal account and revoke permissions you granted.' : 'A smart account lets this address use batched and sponsored transactions. You can turn it off at any time.'}</Note>
     {grants.length > 0 && <>
       <SectionLabel>Permissions you granted</SectionLabel>
