@@ -347,3 +347,27 @@ test('gas: EIP-1559 tiers from feeHistory percentiles, legacy single tier, RPC w
   const r = await M.gas.fetchGasQuote(C('ethereum'), rpcMock); assert.equal(r.ok, true); assert.deepEqual(rpcMock.calls.find((c) => c.body.method === 'eth_feeHistory').body.params, [5, 'latest', [10, 50, 90]]);
   assert.equal((await M.gas.fetchGasQuote(C('ethereum'), mock({ throws: true }))).ok, false); assert.equal((await M.gas.fetchGasQuote(C('bitcoin'), rpcMock)).ok, false);
 });
+
+test('SPL: on-chain metadata — Metaplex PDA and Token-2022 extension, read on the mint\'s own network (works on devnet)', async () => {
+  // Known mainnet value: USDC's Metaplex metadata account.
+  assert.equal(M.tok.metaplexPda('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'), '5x38Kp4hvdomTCnCrAny4UtMUt5rQBdB6px2K1Ui45Wq');
+  const borshStr = (s, pad) => { const b = Buffer.alloc(4 + pad); b.writeUInt32LE(pad, 0); Buffer.from(s).copy(b, 4); return b; };
+  const meta = (mint, key = 4) => Buffer.concat([Buffer.from([key]), Buffer.alloc(32, 7), Buffer.from(codec.base58Decode(mint)), borshStr('Harbour Test', 32), borshStr('HBT', 10), borshStr('https://x', 200)]);
+  assert.deepEqual(M.tok.parseMetaplex(meta(MINT), MINT), { name: 'Harbour Test', symbol: 'HBT' });     // NUL padding stripped
+  assert.equal(M.tok.parseMetaplex(meta(SOL_ME), MINT), null);                                            // account for another mint
+  assert.equal(M.tok.parseMetaplex(meta(MINT, 1), MINT), null);                                           // not MetadataV1
+  const dev = M.chainById('solana-devnet');
+  const mintInfo = { jsonrpc: '2.0', id: 1, result: { value: { owner: M.tok.TOKEN_PROGRAMS[0], data: { parsed: { type: 'mint', info: { decimals: 6 } } } } } };
+  const pda = M.tok.metaplexPda(MINT);
+  const isPda = (_u, b) => b?.params?.[0] === pda;
+  const metaAcct = (owner) => ({ jsonrpc: '2.0', id: 1, result: { value: { owner, data: [meta(MINT).toString('base64'), 'base64'] } } });
+  const ok = await M.tok.probeSpl(dev, MINT, mock({ rpc: 'getAccountInfo', when: isPda, body: metaAcct(M.tok.METAPLEX_PROGRAM) }, { rpc: 'getAccountInfo', body: mintInfo }));
+  assert.deepEqual(ok, { ok: true, token: { address: MINT, name: 'Harbour Test', symbol: 'HBT', decimals: 6, standard: 'SPL' }, needsManual: false });
+  // same bytes in an account NOT owned by the Token Metadata program are ignored (anyone can write such an account)
+  const fake = await M.tok.probeSpl(dev, MINT, mock({ rpc: 'getAccountInfo', when: isPda, body: metaAcct('11111111111111111111111111111111') }, { rpc: 'getAccountInfo', body: mintInfo }));
+  assert.equal(fake.needsManual, true); assert.equal(fake.token.name, '');
+  // Token-2022 tokenMetadata extension on the mint itself
+  const t22 = { jsonrpc: '2.0', id: 1, result: { value: { owner: M.tok.TOKEN_PROGRAMS[1], data: { parsed: { type: 'mint', info: { decimals: 9, extensions: [{ extension: 'tokenMetadata', state: { mint: MINT, name: 'Ext Coin', symbol: 'EXT', uri: '' } }] } } } } } };
+  const e = await M.tok.probeSpl(dev, MINT, mock({ rpc: 'getAccountInfo', body: t22 }));
+  assert.deepEqual(e.token, { address: MINT, name: 'Ext Coin', symbol: 'EXT', decimals: 9, standard: 'SPL' }); assert.equal(e.needsManual, false);
+});

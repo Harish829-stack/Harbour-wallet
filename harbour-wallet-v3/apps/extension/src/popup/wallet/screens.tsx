@@ -16,6 +16,7 @@ import { mergeActivity, resolveActivityChain } from '../../core/activityFeed';
 import { NetworkPicker, SearchBox, type PickNetwork } from './pickers';
 import { chainById, chainCategory, networkSubtitle, NETWORK_CATEGORIES, NETWORK_CATEGORY_LABEL } from '../../core/chains/index';
 import { addressFor } from '../../core/chains/adapters';
+import { TOKEN_CHAINS, validTokenAddress } from '../../core/chains/adapters/tokens';
 import { DappsPanel } from './features/dappsPanel';
 import { useWorkerState } from '../api';
 import { ASSETS, allAssets, assetOf, networkOptions, usd, pct, short } from './data';
@@ -200,7 +201,8 @@ export const SearchScreen: React.FC<Ctx> = (c) => {
   };
   const q = cq.trim().toLowerCase();
   useTokenItems(); useEffect(() => { void refreshTokens(c.bg); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const looksAddr = /^0x[0-9a-fA-F]{40}$/.test(cq.trim());
+  // EVM contract, Solana mint, Tron/TON/Sui/Aptos token address: anything a custom-token form on some network accepts.
+  const looksAddr = /^0x[0-9a-fA-F]{40}$/.test(cq.trim()) || Object.keys(TOKEN_CHAINS).some((id) => validTokenAddress(id, cq.trim()));
   let cryptoAssets = allAssets().filter((a) => !net || a.id === net || a.token?.networkId === net);
   if (q) cryptoAssets = cryptoAssets.filter((a) => a.sym.toLowerCase().includes(q) || a.name.toLowerCase().includes(q) || a.token?.address.toLowerCase() === q);
   // A selected network's native currency is its default asset in the Crypto tab.
@@ -231,7 +233,7 @@ export const SearchScreen: React.FC<Ctx> = (c) => {
             </div>
           ))}
           {looksAddr && !cryptoAssets.length && (
-            <Row data-testid="search-import-contract" onClick={() => c.nav.push('selectTokenNetwork', { address: cq.trim() })} left={<Coin sym="+" />} title="Import this contract as a custom token" sub="Choose the network it is on" right={<Ic d={ICON.chevron} size={18} />} />
+            <Row data-testid="search-import-contract" onClick={() => c.nav.push('selectTokenNetwork', { address: cq.trim() })} left={<Coin sym="+" />} title="Add this address as a custom token" sub="Choose the network it is on" right={<Ic d={ICON.chevron} size={18} />} />
           )}
           {!cryptoAssets.length && !looksAddr && <Empty title="No tokens found" sub="Try a different name or address, or add a custom token with +." icon="search" />}
         </div>

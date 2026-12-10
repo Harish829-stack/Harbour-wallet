@@ -27,31 +27,49 @@ const Alert: React.FC<{ kind: 'warn' | 'error'; children: React.ReactNode }> = (
 );
 const field = inputStyle;
 
+// Every network that accepts custom tokens (EVM + SPL/TRC-20/...). With an address, only networks where that address is well-formed
+// are kept, so a pasted Solana mint lists Solana and Solana Devnet instead of 100 EVM chains.
+const tokenPickItems = (address?: string): PickNetwork[] => {
+  const evm: PickNetwork[] = tokenNetworks().map((n) => ({ key: `evm:${n.chainId}`, id: n.id, name: n.name, testnet: n.testnet, custom: (n as any).custom }));
+  const other: PickNetwork[] = Object.entries(TOKEN_CHAINS).flatMap(([id, std]) => { const ch = chainById(id); return ch ? [{ key: `chain:${id}`, id, name: ch.name, sym: ch.symbol, testnet: !!ch.testnet, sub: `${STANDARD_LABEL[std as TokenStandard] ?? 'Custom'} tokens${ch.testnet ? ' · Testnet' : ''}` }] : []; });
+  const a = (address ?? '').trim();
+  if (!a) return [...evm, ...other];
+  const fits = [...(ADDR.test(a) ? evm : []), ...other.filter((n) => validTokenAddress(n.id, a))];
+  return fits.length ? fits : [...evm, ...other];
+};
+const openTokenNetwork = (c: Ctx, n: PickNetwork, address?: string) => {
+  if (n.key.startsWith('chain:')) c.nav.push('addChainToken', { chain: n.id, address });
+  else c.nav.push('addCustomToken', { chainId: Number(n.key.slice(4)), address });
+};
+
 export const SelectTokenNetworkScreen: React.FC<Ctx> = (c) => {
   const [, bump] = useState(0); useEffect(() => { void syncNetworks(c.bg).then(() => bump((n) => n + 1)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const evm: PickNetwork[] = tokenNetworks().map((n) => ({ key: `evm:${n.chainId}`, id: n.id, name: n.name, testnet: n.testnet, custom: (n as any).custom }));
-  const other: PickNetwork[] = Object.entries(TOKEN_CHAINS).flatMap(([id, std]) => { const ch = chainById(id); return ch ? [{ key: `chain:${id}`, id, name: ch.name, sym: ch.symbol, sub: `${STANDARD_LABEL[std as TokenStandard] ?? 'Custom'} tokens` }] : []; });
-  const pick = (n: PickNetwork) => {
-    if (n.key.startsWith('chain:')) c.nav.push('addChainToken', { chain: n.id, address: c.params?.address });
-    else c.nav.push('addCustomToken', { chainId: Number(n.key.slice(4)), address: c.params?.address });
-  };
+  const address = c.params?.address ? String(c.params.address) : undefined;
   return (
   <Screen title="Select network" onBack={c.nav.pop}>
-    <div style={{ color: T.sub, fontSize: 13, margin: '0 0 10px' }}>Choose the network the token lives on. Search by name or ticker.</div>
-    <NetworkPicker items={[...evm, ...other]} onPick={pick} />
+    <div style={{ color: T.sub, fontSize: 13, margin: '0 0 10px' }}>{address ? 'Networks this address can belong to. ' : ''}Choose the network the token lives on. Search by name or ticker.</div>
+    <NetworkPicker items={tokenPickItems(address)} onPick={(n) => openTokenNetwork(c, n, address)} />
   </Screen>
   );
 };
 
 type Look = { state: 'idle' } | { state: 'loading' } | { state: 'ok'; name: string; symbol: string; decimals: number; address: string } | { state: 'error'; code: string; error: string };
 
-const NetworkBadge: React.FC<{ name: string; id: string; onChange: () => void }> = ({ name, id, onChange }) => (
-  <button type="button" className="hb-tap" onClick={onChange} aria-label={`Network: ${name}. Change network`} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', background: T.bgAlt, border: 'none', borderRadius: 14, padding: '10px 12px', margin: '0 0 16px', cursor: 'pointer', color: T.text, textAlign: 'left' }}>
-    <Coin sym={name.slice(0, 3)} assetId={id} size={32} />
-    <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 11, color: T.sub }}>Network</span><span style={{ display: 'block', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span></span>
-    <span style={{ color: T.accent, fontWeight: 700, fontSize: 13 }}>Change</span>
-  </button>
-);
+// Network field on the add-token form: tapping it opens the searchable picker in a sheet and swaps the form to the chosen network
+// in place (the typed address is kept), instead of sending the user back a screen.
+const NetworkBadge: React.FC<{ c: Ctx; name: string; id: string; address: string }> = ({ c, name, id, address }) => {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="hb-tap" data-testid="custom-asset-network" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} aria-label={`Network: ${name}. Change network`} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', background: T.bgAlt, border: 'none', borderRadius: 14, padding: '10px 12px', margin: '0 0 16px', cursor: 'pointer', color: T.text, textAlign: 'left' }}>
+      <Coin sym={name.slice(0, 3)} assetId={id} size={32} />
+      <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 12, color: T.sub }}>Network</span><span style={{ display: 'block', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span></span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: T.accent, fontWeight: 700, fontSize: 13 }}>Change <Ic d={ICON.down} size={16} /></span>
+    </button>
+    {open && <Sheet title="Select network" onClose={() => setOpen(false)}>
+      <NetworkPicker items={tokenPickItems()} selectedId={id} onPick={(n) => { setOpen(false); if (n.id === id) return; c.nav.pop(); openTokenNetwork(c, n, address || undefined); }} />
+    </Sheet>}
+  </>;
+};
 
 export const AddCustomTokenScreen: React.FC<Ctx> = (c) => {
   const chainId = Number(c.params?.chainId); const [, bump] = useState(0); useEffect(() => { void syncNetworks(c.bg).then(() => bump((n) => n + 1)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -97,7 +115,7 @@ export const AddCustomTokenScreen: React.FC<Ctx> = (c) => {
       {err && <Alert kind="error">{err}</Alert>}
       <Btn disabled={!canAdd} onClick={add}>{busy ? 'Adding…' : 'Add token'}</Btn>
     </>}>
-      <NetworkBadge name={net.name} id={net.id} onChange={c.nav.pop} />
+      <NetworkBadge c={c} name={net.name} id={net.id} address={address} />
       <FieldLabel htmlFor="ct-address" first>Contract address</FieldLabel>
       <div style={{ position: 'relative' }}>
         <input id="ct-address" data-testid="custom-asset-address-input" autoFocus value={address} onChange={(e) => setAddress(e.target.value.trim())} onKeyDown={(e) => { if (e.key === 'Enter') void add(); }} placeholder="0x…" spellCheck={false} autoComplete="off" aria-invalid={showError} aria-describedby={showError ? 'ct-address-err' : undefined}
@@ -237,7 +255,7 @@ export const AddChainTokenScreen: React.FC<Ctx> = (c) => {
       {err && <Alert kind="error">{err}</Alert>}
       <Btn disabled={!canAdd} onClick={add}>{busy ? 'Adding…' : 'Add token'}</Btn>
     </>}>
-      <NetworkBadge name={ch.name} id={ch.id} onChange={c.nav.pop} />
+      <NetworkBadge c={c} name={ch.name} id={ch.id} address={address} />
       <FieldLabel htmlFor="ct-address" first>{std === 'SPL' ? 'Token mint address' : 'Contract address'}</FieldLabel>
       <div style={{ position: 'relative' }}>
         <input id="ct-address" data-testid="custom-asset-address-input" autoFocus value={address} onChange={(e) => setAddress(e.target.value.trim())} placeholder={std === 'SPL' ? 'Token mint address' : 'Contract address'} spellCheck={false} autoComplete="off"

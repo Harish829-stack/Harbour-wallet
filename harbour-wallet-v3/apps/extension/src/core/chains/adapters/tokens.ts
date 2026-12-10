@@ -1,15 +1,18 @@
 // Non-EVM custom-asset support (TW: custom-asset flow on Solana / Tron): token balances + metadata probes. Pure functions over an injectable fetch.
 //   SPL    : getTokenAccountsByOwner(owner, {mint}) jsonParsed (sums every token account; covers Token and Token-2022), getAccountInfo(mint) for decimals.
-//            name/symbol are NOT on the mint account (Metaplex metadata PDA needs off-curve derivation); they are looked up best-effort on Jupiter's
-//            token index, reached through the Harbour gateway (/jup/tokens/v2/search; the key stays on the backend) and otherwise the user types them (decimals stay locked to the chain value).
+//            name/symbol, in order: (1) Token-2022 `tokenMetadata` extension on the mint itself, (2) Metaplex Token Metadata account at the PDA
+//            ["metadata", programId, mint] (derived here with an off-curve check), both read from the SAME network as the mint, so they work on devnet;
+//            (3) mainnet only: Jupiter's token index via the Harbour gateway. Otherwise the user types them (decimals stay locked to the chain value).
 //   TRC-20 : TronGrid POST /wallet/triggerconstantcontract (balanceOf / name / symbol / decimals) — same ABI selectors as ERC-20.
 import type { ChainInfo } from '../types';
 import type { Fetcher } from './types';
 import { endpointsOf, postJ, getJ, rpc } from './net';
-import { base58CheckDecode, base58Decode, bytesToHex, toBig } from './codec';
+import { base58CheckDecode, base58Decode, base58Encode, bytesToHex, toBig } from './codec';
 import { solanaRpcUrls, isSolanaNetwork } from '../../rpc';
 import { GATEWAY_URL } from '../../../kit/endpoints';
 import { firstOf, formatUnits } from './types';
+import { sha256 } from '@noble/hashes/sha256';
+import { ed25519 } from '@noble/curves/ed25519';
 
 export type TokenStandard = 'SPL' | 'TRC20' | 'JETTON' | 'COIN';
 export const STANDARD_LABEL: Record<TokenStandard, string> = { SPL: 'SPL', TRC20: 'TRC-20', JETTON: 'Jetton', COIN: 'Coin' };
@@ -63,10 +66,57 @@ export async function probeSpl(chain: ChainInfo, mint: string, f: Fetcher): Prom
   if (!TOKEN_PROGRAMS.includes(v.owner) || parsed?.type !== 'mint') return { ok: false, code: 'NOT_A_TOKEN', error: 'This address is not an SPL token mint.' };
   const decimals = Number(parsed.info?.decimals);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return { ok: false, code: 'NOT_A_TOKEN', error: 'This mint reports invalid decimals.' };
-  // Jupiter's index is mainnet only: on devnet the same address can name an unrelated mainnet token, so the user types the name.
-  const meta = chain.testnet ? null : await jupiterMeta(mint, decimals, f);
+  // On-chain metadata first (same network as the mint, so it is valid on devnet too); Jupiter's index is mainnet only:
+  // on devnet the same address can name an unrelated mainnet token.
+  const meta = token2022Meta(parsed.info, mint) ?? await metaplexMeta(chain, mint, f) ?? (chain.testnet ? null : await jupiterMeta(mint, decimals, f));
   return { ok: true, token: { address: mint, name: meta?.name ?? '', symbol: meta?.symbol ?? '', decimals, standard: 'SPL' }, needsManual: !meta };
 }
+// ---------- Solana on-chain token metadata ----------
+export const METAPLEX_PROGRAM = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
+const enc = new TextEncoder();
+const isOnCurve = (b: Uint8Array): boolean => { try { ed25519.ExtendedPoint.fromHex(b); return true; } catch { return false; } };
+/** Solana `findProgramAddress`: sha256(seeds ‖ bump ‖ programId ‖ "ProgramDerivedAddress"), first bump (255→0) that lands OFF the ed25519 curve. */
+export function findProgramAddress(seeds: Uint8Array[], programId: string): string {
+  const pid = base58Decode(programId); const tag = enc.encode('ProgramDerivedAddress');
+  for (let bump = 255; bump >= 0; bump--) {
+    const parts = [...seeds, Uint8Array.of(bump), pid, tag]; const buf = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+    let o = 0; for (const x of parts) { buf.set(x, o); o += x.length; }
+    const h = sha256(buf); if (!isOnCurve(h)) return base58Encode(h);
+  }
+  throw new Error('no viable program address');
+}
+export const metaplexPda = (mint: string): string => findProgramAddress([enc.encode('metadata'), base58Decode(METAPLEX_PROGRAM), base58Decode(mint)], METAPLEX_PROGRAM);
+const strip = (s: string) => s.replace(/\u0000/g, '');
+/** Token-2022 mints can carry name/symbol in the `tokenMetadata` extension (jsonParsed exposes it). The extension's mint must be this mint. */
+export function token2022Meta(info: any, mint: string): { name: string; symbol: string } | null {
+  const ext = (Array.isArray(info?.extensions) ? info.extensions : []).find((e: any) => e?.extension === 'tokenMetadata')?.state;
+  if (!ext || (ext.mint && ext.mint !== mint)) return null;
+  const name = clean(strip(String(ext.name ?? '')), 64), symbol = clean(strip(String(ext.symbol ?? '')), 32);
+  return name && symbol ? { name, symbol } : null;
+}
+/** Parse a Metaplex Token Metadata account (Borsh): key u8 | update_authority [32] | mint [32] | name String | symbol String | uri String. */
+export function parseMetaplex(data: Uint8Array, mint: string): { name: string; symbol: string } | null {
+  if (data.length < 1 + 32 + 32 + 8 || data[0] !== 4) return null; // 4 = Key::MetadataV1
+  if (base58Encode(data.slice(33, 65)) !== mint) return null;        // the account must describe THIS mint
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength); const dec = new TextDecoder();
+  let o = 65; const str = (): string | null => { if (o + 4 > data.length) return null; const n = dv.getUint32(o, true); o += 4; if (n > 1000 || o + n > data.length) return null; const v = dec.decode(data.slice(o, o + n)); o += n; return strip(v); };
+  const name = str(), symbol = str(); if (name == null || symbol == null) return null;
+  const n = clean(name, 64), s = clean(symbol, 32);
+  return n && s ? { name: n, symbol: s } : null;
+}
+export async function metaplexMeta(chain: ChainInfo, mint: string, f: Fetcher): Promise<{ name: string; symbol: string } | null> {
+  try {
+    const pda = metaplexPda(mint);
+    const v = await firstOf(solUrls(chain), async (u) => {
+      const r = await rpc(f, u, 'getAccountInfo', [pda, { encoding: 'base64', commitment: 'confirmed' }]);
+      if (r.error) throw new Error(r.error.message ?? 'RPC error');
+      return r.result?.value;
+    });
+    if (!v || v.owner !== METAPLEX_PROGRAM || !Array.isArray(v.data)) return null; // only the real program can write this account
+    return parseMetaplex(Uint8Array.from(atob(String(v.data[0])), (ch) => ch.charCodeAt(0)), mint);
+  } catch { return null; }
+}
+
 /** Best-effort name/symbol. The id AND decimals must match the on-chain mint or the hit is ignored (a lookalike cannot spoof the card). */
 export async function jupiterMeta(mint: string, decimals: number, f: Fetcher): Promise<{ name: string; symbol: string } | null> {
   if (!GATEWAY_URL) return null;
