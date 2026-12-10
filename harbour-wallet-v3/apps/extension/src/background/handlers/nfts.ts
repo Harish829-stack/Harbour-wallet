@@ -6,7 +6,7 @@ import { local } from '../../core/storage';
 import { chainById, explorerAddressUrl, explorerTxUrl } from '../../core/chains/index';
 import { addressFor, fetchNativeBalance } from '../../core/chains/adapters';
 import { getRpcUrls } from '../../core/chains/rpcUrls';
-import { solanaRpcUrl } from '../../core/rpc';
+import { solanaRpcUrls } from '../../core/rpc';
 import { openActiveKeys } from '../keys';
 import { activeInfo, earnAvailability } from './earnKeys';
 import { estimatePlan, runPlan } from './earnEvm';
@@ -21,7 +21,7 @@ import { addedKeys, checkOwnership, keepAdded, keyOf, nftKey, readAdded, sanitiz
 import { fillMissingMetadata } from '../../core/nfts/onchain';
 
 const ADDED_KEY = 'nfts:added:v1'; const REPORTS_KEY = 'nfts:reports:v1'; const TTL = 5 * 60_000;
-const env = (): NftEnv => ({ f: fetch.bind(globalThis) as typeof fetch, solUrls: () => [solanaRpcUrl(), ...(chainById('solana')?.endpoints ?? [])].filter((u, i, a) => a.indexOf(u) === i), rpcUrls: (id) => { const c = chainById(id); return c && c.kind === 'evm' ? getRpcUrls(c) : []; } });
+const env = (): NftEnv => ({ f: fetch.bind(globalThis) as typeof fetch, solUrls: () => solanaRpcUrls('solana') /* Solana NFTs are mainnet only (Helius DAS) */, rpcUrls: (id) => { const c = chainById(id); return c && c.kind === 'evm' ? getRpcUrls(c) : []; } });
 const fail = (error: string, code = 'error') => ({ ok: false as const, error, code });
 const errOf = (e: any) => fail(String(e?.shortMessage ?? e?.message ?? 'Request failed').slice(0, 300), e?.code ?? 'error');
 const bad = (m: string, code = 'bad_request') => Object.assign(new Error(m), { code });

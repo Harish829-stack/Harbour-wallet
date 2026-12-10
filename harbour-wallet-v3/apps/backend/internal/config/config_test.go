@@ -53,6 +53,14 @@ func TestEnabledChains(t *testing.T) {
 	if len(c.Chains) != 2 || c.Chains["sepolia"].EVMChainID != 11155111 || c.Chains["base-sepolia"].EVMChainID != 84532 {
 		t.Fatalf("chains %v", c.ChainNames())
 	}
+	t.Setenv("ENABLED_CHAINS", "solana-devnet")
+	c, err = Load("../../config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch := c.Chains["solana-devnet"]; len(c.Chains) != 1 || ch.Family != "solana" || !ch.Testnet || len(ch.Upstreams) == 0 {
+		t.Fatalf("solana-devnet: %+v", c.Chains)
+	}
 	t.Setenv("ENABLED_CHAINS", "sepolia,nope")
 	if _, err := Load("../../config"); err == nil {
 		t.Fatal("unknown chain accepted")
@@ -69,10 +77,16 @@ func TestPublicUpstreamsAndAllChains(t *testing.T) {
 	}
 	seenID := map[uint64]string{}
 	for name, ch := range c.Chains {
-		if other, dup := seenID[ch.EVMChainID]; dup {
-			t.Errorf("evm chain id %d used by %s and %s", ch.EVMChainID, name, other)
+		if ch.Family != "evm" {
+			if ch.EVMChainID != 0 {
+				t.Errorf("%s (%s) has an EVM chain id", name, ch.Family)
+			}
+		} else {
+			if other, dup := seenID[ch.EVMChainID]; dup {
+				t.Errorf("evm chain id %d used by %s and %s", ch.EVMChainID, name, other)
+			}
+			seenID[ch.EVMChainID] = name
 		}
-		seenID[ch.EVMChainID] = name
 		ups, _ := c.Upstreams(name, func(string) string { return "" })
 		ids := map[string]bool{}
 		for _, u := range ups {

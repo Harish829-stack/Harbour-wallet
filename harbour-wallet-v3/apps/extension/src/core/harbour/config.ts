@@ -30,9 +30,9 @@ export const realtimeUrlAllowed = (url: string, api: string = HB_API_URL): boole
 /** Networks served by the backend: registry id -> backend chain name (backend/config/chains.yaml) and EVM chain id.
  *  The list is generated from chains.yaml (backend/scripts/gen_chains.py). `indexed` chains also get history, activity and NFTs
  *  from the backend database; the others are served by the RPC proxy only (balances, fees, send). */
-export const HARBOUR_CHAINS: ReadonlyArray<{ id: string; backend: string; evmChainId: number; indexed: boolean }> = HARBOUR_CHAIN_LIST;
+export const HARBOUR_CHAINS: ReadonlyArray<{ id: string; backend: string; family: string; evmChainId: number; indexed: boolean }> = HARBOUR_CHAIN_LIST;
 const byId = new Map(HARBOUR_CHAINS.map((c) => [c.id, c]));
-const byEvm = new Map(HARBOUR_CHAINS.map((c) => [c.evmChainId, c]));
+const byEvm = new Map(HARBOUR_CHAINS.filter((c) => c.family === 'evm' && c.evmChainId > 0).map((c) => [c.evmChainId, c]));
 const byBackend = new Map(HARBOUR_CHAINS.map((c) => [c.backend, c]));
 
 export const HARBOUR_CHAIN_IDS: string[] = HARBOUR_CHAINS.map((c) => c.id);
@@ -49,10 +49,18 @@ export const isIndexedEvm = (chainId?: number | null): boolean => chainId != nul
 export const backendChainOf = (idOrEvm: string | number): string | undefined =>
   (typeof idOrEvm === 'number' ? byEvm.get(idOrEvm) : byId.get(idOrEvm))?.backend;
 export const chainIdOfBackend = (backend: string): string | undefined => byBackend.get(backend)?.id;
-export const evmIdOfBackend = (backend: string): number | undefined => byBackend.get(backend)?.evmChainId;
+export const evmIdOfBackend = (backend: string): number | undefined => { const c = byBackend.get(backend); return c && c.family === 'evm' ? c.evmChainId : undefined; };
+/** Chain family of a backend chain name ('evm', 'solana'), undefined for names the build does not list. */
+export const familyOfBackend = (backend: string): string | undefined => byBackend.get(backend)?.family;
 
 /** The JSON-RPC URL the extension uses for a Harbour network: the API's allow-listed proxy (requests are signed by fetchHook.ts). */
 export const harbourRpcUrl = (evmChainId: number): string | undefined => {
   const b = backendChainOf(evmChainId);
+  return b ? `${HB_API_URL}/v1/rpc/${b}` : undefined;
+};
+/** Same for a non-EVM Harbour network by registry id (`solana`, `solana-devnet`). When the running backend does not serve it
+ *  (not in its ENABLED_CHAINS), fetchHook.ts sends the same JSON-RPC request to the network's public endpoints instead. */
+export const harbourRpcUrlFor = (registryId: string): string | undefined => {
+  const b = byId.get(registryId)?.backend;
   return b ? `${HB_API_URL}/v1/rpc/${b}` : undefined;
 };

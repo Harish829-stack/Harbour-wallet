@@ -56,7 +56,7 @@ function setup(over = {}) {
     policy: { families: { evm: true, solana: true, multi: true }, isSigningEvmChain: () => true, siteAddChain: true, defaultChain: 1 }, 
     perms, pending, signer, now: () => clock.t, version: '9.9.9',
     rpc: async (chainId, method, params) => { log.rpc.push([chainId, method, params]); if (method === 'eth_blockNumber') return '0x10'; if (method === 'eth_call') return '0x'; return null; },
-    solRpc: async (m, p) => { log.sol.push([m, p]); return 'SOLSIG'; },
+    solRpc: async (m, p, n) => { log.sol.push([m, p, n]); if (m === 'isBlockhashValid') return { value: !!log.solValid?.(n) }; return 'SOLSIG'; },
     networks: { list: () => NETS, get: (id) => NETS.find((n) => n.chainId === id) },
     vaultStatus: async () => ({ hasVault: state.hasVault, unlocked: !state.locked }),
     openApproval: async () => { log.opened++; }, closeApprovalIfIdle: async () => { log.closed++; },
@@ -720,7 +720,20 @@ test('solana provider flow: connect, signMessage, signTransaction, signAndSendTr
   await ctx.svc.handle(s, req('signTransaction', { transaction: b64 }, 'solana')); await ctx.svc.resolve((await pendingOf(ctx)).id, { approve: true });
   const st = ctx.log.delivered.at(-1).outcome.result; const signed = Buffer.from(st.signedTransaction, 'base64'); assert.ok(ed25519.verify(signed.subarray(1, 65), M.parseSolTx(signed).message, mePk));
   await ctx.svc.handle(s, req('signAndSendTransaction', { transaction: b64, options: { skipPreflight: true } }, 'solana')); await ctx.svc.resolve((await pendingOf(ctx)).id, { approve: true });
-  assert.deepEqual(ctx.log.delivered.at(-1).outcome.result, { signature: 'SOLSIG' }); assert.equal(ctx.log.sol[0][0], 'sendTransaction');
+  assert.deepEqual(ctx.log.delivered.at(-1).outcome.result, { signature: 'SOLSIG' });
+  // No `chain` and no cluster knows the blockhash: mainnet (the historical default), checked before the approval is queued.
+  assert.equal(ctx.log.sol[0][0], 'isBlockhashValid'); const sends = () => ctx.log.sol.filter((x) => x[0] === 'sendTransaction');
+  assert.equal(sends().length, 1); assert.equal(sends()[0][2], 'solana');
+  // Wallet Standard `chain: 'solana:devnet'`: sent to devnet, without probing mainnet.
+  ctx.log.sol.length = 0;
+  await ctx.svc.handle(s, req('signAndSendTransaction', { transaction: b64, chain: 'solana:devnet' }, 'solana')); await ctx.svc.resolve((await pendingOf(ctx)).id, { approve: true });
+  assert.deepEqual(ctx.log.delivered.at(-1).outcome.result, { signature: 'SOLSIG' }); assert.equal(ctx.log.sol.length, 1); assert.deepEqual([sends()[0][0], sends()[0][2]], ['sendTransaction', 'solana-devnet']);
+  // No `chain`, but only devnet knows the blockhash: devnet.
+  ctx.log.sol.length = 0; ctx.log.solValid = (n) => n === 'solana-devnet';
+  await ctx.svc.handle(s, req('signAndSendTransaction', { transaction: b64 }, 'solana')); await ctx.svc.resolve((await pendingOf(ctx)).id, { approve: true });
+  assert.equal(sends()[0][2], 'solana-devnet'); ctx.log.solValid = undefined;
+  // A cluster Harbour does not serve is refused, never sent to mainnet.
+  assert.equal((await ctx.svc.handle(s, req('signAndSendTransaction', { transaction: b64, chain: 'solana:testnet' }, 'solana'))).outcome.error.code, -32602);
   assert.equal((await ctx.svc.handle(s, req('disconnect', undefined, 'solana'))).outcome.result, null); assert.equal((await ctx.svc.handle(s, req('signMessage', { message: 'aGk=' }, 'solana'))).outcome.error.code, 4100);
 });
 

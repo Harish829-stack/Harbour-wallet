@@ -21,3 +21,13 @@ export const TESTNET_CHAINS: ChainInfo[] = ROWS.map(([id, name, evmChainId, symb
   // Sepolia keeps its historical native price id; every other test coin is unpriced.
   ...(id === 'sepolia' ? { cg: 'ethereum' } : {}),
 }));
+
+/** Solana devnet (test SOL, free from the faucet). Same wallet-core coin and derivation as Solana mainnet, so the same address; a separate
+ *  network everywhere else: its own RPC list (core/rpc.ts solanaRpcUrls), no price, no swap / buy / NFTs. The Harbour backend serves it as
+ *  `solana-devnet` when that name is in its ENABLED_CHAINS; otherwise the extension uses the public endpoints below. */
+export const SOLANA_DEVNET: ChainInfo = {
+  twId: 501, id: 'solana-devnet', name: 'Solana Devnet', wcId: 'solana', ct: 'solana', kind: 'solana', blockchain: 'Solana', symbol: 'SOL', decimals: 9,
+  endpoints: ['https://api.devnet.solana.com'],
+  explorer: 'https://explorer.solana.com', txPath: '/tx/{id}?cluster=devnet', accountPath: '/address/{address}?cluster=devnet', testnet: true,
+};
+TESTNET_CHAINS.push(SOLANA_DEVNET);

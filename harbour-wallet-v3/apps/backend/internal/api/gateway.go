@@ -138,6 +138,15 @@ var solRPCMethods = setOf("getBalance", "getAccountInfo", "getMultipleAccounts",
 	"getProgramAccounts", "getInflationRate", "getInflationReward", "getSupply", "getStakeMinimumDelegation", "getSlot", "getBlockHeight", "getTokenSupply",
 	"getAsset", "getAssetsByOwner", "getAssetsByGroup", "getAssetBatch", "getAssetProof", "searchAssets", "getTokenAccounts", "getTokenLargestAccounts", "getBlockTime")
 
+// solProxyMethods: what the extension may call on a Solana network served by the Harbour RPC proxy (POST /v1/rpc/{chain}).
+// Standard Solana JSON-RPC only (the DAS methods above are Helius extensions the public and Alchemy upstreams do not serve).
+var solProxyMethods = setOf("getBalance", "getAccountInfo", "getMultipleAccounts", "getTokenAccountsByOwner", "getTokenAccountBalance",
+	"getSignaturesForAddress", "getSignatureStatuses", "getTransaction", "getLatestBlockhash", "getFeeForMessage",
+	"getMinimumBalanceForRentExemption", "getRecentPrioritizationFees", "getEpochInfo", "getVoteAccounts", "simulateTransaction",
+	"sendTransaction", "isBlockhashValid", "getHealth", "getProgramAccounts", "getInflationRate", "getInflationReward", "getSupply",
+	"getStakeMinimumDelegation", "getSlot", "getBlockHeight", "getTokenSupply", "getTokenLargestAccounts", "getBlockTime",
+	"getGenesisHash", "getVersion")
+
 var evmRPCMethods = setOf("eth_chainId", "eth_blockNumber", "eth_getBalance", "eth_call", "eth_estimateGas", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_feeHistory", "eth_getTransactionCount", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_getBlockByHash", "eth_getCode", "eth_getLogs", "eth_getStorageAt", "eth_simulateV1", "net_version", "alchemy_getTokenBalances", "alchemy_getTokenMetadata", "alchemy_getAssetTransfers")
 
 var aaRPCMethods = setOf("pimlico_getUserOperationGasPrice", "pm_sponsorUserOperation", "eth_sendUserOperation", "eth_getUserOperationReceipt", "eth_estimateUserOperationGas", "eth_getUserOperationByHash", "eth_supportedEntryPoints")

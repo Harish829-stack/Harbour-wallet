@@ -8,7 +8,7 @@ import { formatUnits, firstOf } from './types';
 import { endpointsOf, getJ, postJ, rpc } from './net';
 import { base58CheckEncode, hexToBytes, toBig } from './codec';
 import { explorerTxUrl } from '../index';
-import { solanaRpcUrl } from '../../rpc';
+import { solanaRpcUrls } from '../../rpc';
 
 const big = (v: unknown): bigint => { try { return toBig(v); } catch { return 0n; } };
 const eq = (a: unknown, b: string) => typeof a === 'string' && a === b;
@@ -61,7 +61,7 @@ export function mapSolanaTx(chain: ChainInfo, sig: any, tx: any, me: string): Hi
   return out;
 }
 export async function solanaHistory(chain: ChainInfo, me: string, f: Fetcher): Promise<HistoryItem[]> {
-  const urls = [solanaRpcUrl(), ...endpointsOf(chain)].filter((u, i, a) => u && a.indexOf(u) === i);
+  const urls = solanaRpcUrls(chain.id); // mainnet or devnet
   const sigs = await firstOf(urls, async (u) => { const r = await rpc(f, u, 'getSignaturesForAddress', [me, { limit: 20 }], 12000); if (r.error || !Array.isArray(r.result)) throw new Error(r.error?.message ?? 'bad response'); return r.result as any[]; });
   const url = urls[0]; const out: HistoryItem[][] = new Array(sigs.length);
   let i = 0;

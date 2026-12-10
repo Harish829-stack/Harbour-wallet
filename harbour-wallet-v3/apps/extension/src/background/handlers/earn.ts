@@ -5,7 +5,7 @@ import { local } from '../../core/storage';
 import { chainById, explorerTxUrl } from '../../core/chains/index';
 import { addressFor, fetchNativeBalance } from '../../core/chains/adapters';
 import { getRpcUrls } from '../../core/chains/rpcUrls';
-import { solanaRpcUrl } from '../../core/rpc';
+import { solanaRpcUrls } from '../../core/rpc';
 import { openActiveKeys } from '../keys';
 import { activeInfo, earnAvailability, earnChainAllowed, withCoinKey } from './earnKeys';
 import { estimatePlan, runPlan } from './earnEvm';
@@ -24,7 +24,7 @@ import { cardanoPlan, cardanoSign, cardanoSubmit } from '../../core/chains/carda
 import { poolsApi, poolMember, polkadotCall, polkadotFee, polkadotSubmit } from '../../core/staking/polkadot';
 import { ReviewStore } from '../../integrations/testnet-defi/plans';
 
-const env = (): StakeEnv => ({ f: fetch.bind(globalThis) as typeof fetch, rpcUrls: getRpcUrls, solUrls: () => [solanaRpcUrl(), ...(chainById('solana')?.endpoints ?? [])].filter((u, i, a) => a.indexOf(u) === i) });
+const env = (): StakeEnv => ({ f: fetch.bind(globalThis) as typeof fetch, rpcUrls: getRpcUrls, solUrls: (id?: string) => solanaRpcUrls(id ?? 'solana') });
 const LIST_KEY = 'earn:list:v1'; const LIST_TTL = 5 * 60_000;
 const ACTIONS: StakeAction[] = ['stake', 'unstake', 'redelegate', 'compound', 'claim', 'withdraw'];
 const fail = (error: string, code = 'error') => ({ ok: false as const, error, code });
@@ -126,7 +126,7 @@ async function buildPlan(ctx: HandlerCtx, req: Req): Promise<Plan> {
 
   // ------------------------------------------------------------ Solana
   if (def.family === 'solana') {
-    const urls = e.solUrls();
+    const urls = e.solUrls(def.chainId);
     const balance = BigInt((await solRpc(e.f, urls, 'getBalance', [address, { commitment: 'confirmed' }]))?.value ?? 0); base.balance = balance.toString();
     base.fee = '5000'; base.feeExact = false;
     let args: any;
@@ -319,7 +319,7 @@ const earnList: Handler = async (msg, ctx) => {
     const mine = cached?.scope === scope ? cached : undefined;
     if (mine && !msg.refresh && Date.now() - mine.fetchedAt < LIST_TTL) return { ok: true, items: mine.items, fetchedAt: mine.fetchedAt, stale: false };
     // An imported private key lists only the networks it has an account on; a seed phrase lists every network.
-    const only = info.walletType === 'mnemonic' ? undefined : STAKING_ASSETS.filter((d) => earnChainAllowed(info, chainById(d.chainId))).map((d) => d.chainId);
+    const only = info.walletType === 'mnemonic' ? undefined : STAKING_ASSETS.filter((d) => !chainById(d.chainId)?.testnet && earnChainAllowed(info, chainById(d.chainId))).map((d) => d.chainId);
     const items = only && only.length === 0 ? [] : await loadList(env(), (chain) => addressFor(chain, info.addresses), only);
     const prev = new Map((mine?.items ?? []).map((i) => [i.chainId, i]));
     const merged = items.map((i) => (i.error && prev.has(i.chainId) && !prev.get(i.chainId)!.error ? { ...prev.get(i.chainId)!, stale: true } : i));

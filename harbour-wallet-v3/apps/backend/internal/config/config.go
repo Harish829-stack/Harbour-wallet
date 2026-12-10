@@ -329,8 +329,17 @@ func (c *Config) validate() error {
 		}
 	}
 	for name, ch := range c.Chains {
-		if ch.Family == "" {
+		switch ch.Family {
+		case "":
 			return fmt.Errorf("config: chain %s has no family", name)
+		case "evm":
+		case "solana":
+			// Served by the RPC proxy only: there is no Solana indexer source, chain client or price source yet.
+			if len(ch.Sources) > 0 || len(ch.Prices) > 0 || len(ch.Risk) > 0 {
+				return fmt.Errorf("config: chain %s (solana) cannot have sources, prices or risk entries", name)
+			}
+		default:
+			return fmt.Errorf("config: chain %s has unknown family %q", name, ch.Family)
 		}
 		for src := range ch.Prices {
 			found := false
@@ -401,7 +410,7 @@ func (c *Config) Upstreams(chainName string, getenv func(string) string) ([]Reso
 		k := p.key(u.Key)
 		uc := rpc.UpstreamConfig{
 			ID: chainName + "/" + u.Key, Provider: u.Provider, Chain: chainName,
-			Network: u.Network, URLTemplate: p.URLTemplate, Timeout: p.Timeout,
+			Network: u.Network, URLTemplate: p.URLTemplate, Timeout: p.Timeout, Family: ch.Family,
 		}
 		if k.KeyEnv != "" {
 			uc.Key = strings.TrimSpace(getenv(k.KeyEnv))

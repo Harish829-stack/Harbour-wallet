@@ -1,7 +1,7 @@
 import type { ChainInfo } from './types';
 import { rpcOverride } from '../networkRegistry';
-import { gatewayRpc, configRpcs } from '../rpc';
-import { harbourRpcUrl, evmIdOfBackend } from '../harbour/config';
+import { gatewayRpc, configRpcs, solanaPublicRpcUrls } from '../rpc';
+import { harbourRpcUrl, evmIdOfBackend, familyOfBackend, chainIdOfBackend } from '../harbour/config';
 import { chainByEvmId } from './index';
 /** Ordered JSON-RPC URLs for an EVM chain: user override / custom network first, then env override, then the registry's public list. */
 export function getRpcUrls(chain: ChainInfo): string[] {
@@ -23,4 +23,7 @@ export function getPublicRpcUrls(chain: ChainInfo): string[] {
   return out;
 }
 /** Public endpoints for a backend chain name: where Harbour RPC calls go while the backend does not serve that network (fetchHook.ts). */
-export const publicRpcForBackend = (backend: string): string[] => { const c = chainByEvmId(evmIdOfBackend(backend)); return c ? getPublicRpcUrls(c) : []; };
+export const publicRpcForBackend = (backend: string): string[] => {
+  if (familyOfBackend(backend) === 'solana') { const id = chainIdOfBackend(backend); return id ? solanaPublicRpcUrls(id) : []; }
+  const c = chainByEvmId(evmIdOfBackend(backend)); return c ? getPublicRpcUrls(c) : [];
+};

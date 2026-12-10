@@ -71,6 +71,29 @@ chains:
       - {provider: infura,  key: infura-a,  network: base-sepolia}
     sources:
       alchemy: {network: base-sepolia, webhook_network: BASE_SEPOLIA, categories: "external,erc20,erc721,erc1155"}
+  # Solana: served by the RPC proxy only (POST /v1/rpc/solana, /v1/rpc/solana-devnet): balances, tokens, fees, history reads,
+  # staking reads and sendTransaction. No indexer source, chain client or price source: the extension reads history from RPC
+  # and prices from its own market data. Leave a network out of ENABLED_CHAINS and the extension uses its public RPC list.
+  # Heads are slots (getSlot confirmed / finalized).
+  solana:
+    family: solana
+    block_time: 400ms
+    native: {symbol: SOL, decimals: 9}
+    upstreams:
+      - {provider: helius,  key: helius,    network: mainnet,        weight: 4}
+      - {provider: alchemy, key: alchemy-a, network: solana-mainnet, weight: 3}
+      - {provider: alchemy, key: alchemy-b, network: solana-mainnet, weight: 2}
+      - {provider: public,  key: public,    url: "https://solana-rpc.publicnode.com",   weight: 1}
+      - {provider: public,  key: public,    url: "https://api.mainnet-beta.solana.com", weight: 0.5}
+  solana-devnet:
+    family: solana
+    testnet: true
+    block_time: 400ms
+    native: {symbol: SOL, decimals: 9}
+    upstreams:
+      - {provider: helius,  key: helius,    network: devnet,        weight: 4}
+      - {provider: alchemy, key: alchemy-a, network: solana-devnet, weight: 3}
+      - {provider: public,  key: public,    url: "https://api.devnet.solana.com", weight: 1}
 # BEGIN GENERATED (scripts/gen_chains.py)
   classic:
     family: evm

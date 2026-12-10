@@ -25,7 +25,7 @@ const H = await harness(`
   export { parseSiwe } from './core/provider/siwe';
   export { parseSiws } from './core/provider/siws';
   export { isSigningChain, isSigningEvmChain, mainnetSigningReady } from './core/harbour/policy';
-  export { CLIENT_CHAIN_IDS } from './core/harbour/config';
+  export { CLIENT_CHAIN_IDS, isHarbourChain } from './core/harbour/config';
   export { ALL_CHAINS, chainById } from './core/chains/index';
   export { isPrivateNetworkUrl } from './core/provider/origin';
   export { decodeCalldata } from './core/provider/decode';
@@ -187,7 +187,7 @@ test('T-DAPP-044: decodeCalldata never throws on random hex and recognises appro
 // ---------------------------------------------------------------- policy (SIG-10/SIG-05)
 
 test('T-SIG-036: isSigningChain is false for non-EVM chains outside the build list and for unknown EVM ids', () => {
-  for (const c of M.ALL_CHAINS.filter((c) => c.kind !== 'evm')) assert.equal(M.isSigningChain(c), M.CLIENT_CHAIN_IDS.includes(c.id) && M.mainnetSigningReady(), c.id);
+  for (const c of M.ALL_CHAINS.filter((c) => c.kind !== 'evm')) assert.equal(M.isSigningChain(c), (M.CLIENT_CHAIN_IDS.includes(c.id) || M.isHarbourChain(c.id)) && M.mainnetSigningReady(), c.id); // Solana is a Harbour (backend-proxied) network
   for (const fake of [{ id: 'dogecoin', kind: 'utxo' }, { id: 'not-a-chain', kind: 'cosmos' }, { kind: 'solana' }, null, undefined, {}]) assert.equal(M.isSigningChain(fake), false, JSON.stringify(fake));
   for (const id of [999999999, '0x3b9ac9ff', -1, 'abc', null, '']) assert.equal(M.isSigningEvmChain(id), false, String(id));
 });

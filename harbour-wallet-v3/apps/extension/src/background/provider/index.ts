@@ -13,7 +13,7 @@ import { plainLabel } from '../../core/provider/displayText';
 import { PendingStore, PermissionStore, PKEYS, type Outcome } from '../../core/provider/store';
 import { getNetworkState, setNetworkState, customNetwork } from '../../core/networkRegistry';
 import { probeRpcChainId } from '../../core/networks';
-import { solanaRpcUrl } from '../../core/rpc';
+import { solanaRpcUrl, type SolanaNetwork } from '../../core/rpc';
 import { readTokens, sanitizeToken, upsertToken } from '../../core/customTokens';
 import { activeEntry } from '../walletState';
 import { evmNetwork, evmNetworks } from './networks';
@@ -131,8 +131,9 @@ function wrapSigner() {
     multiKey: (...a: Parameters<typeof signer.multiKey>) => w(() => signer.multiKey(...a)), multiSign: (...a: Parameters<typeof signer.multiSign>) => w(() => signer.multiSign(...a)),
   };
 }
-async function solRpc(method: string, params: unknown[]): Promise<any> {
-  const res = await fetch(solanaRpcUrl(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000), credentials: 'omit' });
+/** One Solana JSON-RPC call on the site's cluster (mainnet unless the request named devnet), through that network's own RPC list. */
+async function solRpc(method: string, params: unknown[], network: SolanaNetwork = 'solana'): Promise<any> {
+  const res = await fetch(solanaRpcUrl(network), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000), credentials: 'omit' });
   const j: any = await res.json(); if (j?.error) throw new ProviderError(ERR.INTERNAL, String(j.error.message ?? 'Solana RPC error').slice(0, 300)); return j?.result;
 }
 

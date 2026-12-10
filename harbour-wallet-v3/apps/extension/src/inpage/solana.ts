@@ -57,8 +57,9 @@ export class HarbourSolana extends Emitter {
     const r = await this.bridge.request('solana', 'signMessage', { message: bytesToB64(toBytes(message)) });
     return { signature: b64ToBytes(r.signature), publicKey: this.publicKey ?? new SolPublicKey(r.publicKey) };
   }
-  private async signOne(tx: any, method: 'signTransaction' | 'signAndSendTransaction', options?: unknown) {
-    const r = await this.bridge.request('solana', method, { transaction: bytesToB64(serializeTx(tx)), ...(options ? { options } : {}) });
+  /** `chain`: the Wallet Standard cluster ('solana:mainnet' | 'solana:devnet'); without it the wallet picks the cluster from the blockhash. */
+  private async signOne(tx: any, method: 'signTransaction' | 'signAndSendTransaction', options?: unknown, chain?: string) {
+    const r = await this.bridge.request('solana', method, { transaction: bytesToB64(serializeTx(tx)), ...(options ? { options } : {}), ...(typeof chain === 'string' ? { chain } : {}) });
     return r;
   }
   async signTransaction(tx: any) { const r = await this.signOne(tx, 'signTransaction'); if (tx instanceof Uint8Array) return b64ToBytes(r.signedTransaction); return attach(tx, r.publicKey, b58decode(r.signature)); }
@@ -67,16 +68,17 @@ export class HarbourSolana extends Emitter {
     const r = await this.bridge.request('solana', 'signAllTransactions', { transactions: txs.map((t) => bytesToB64(serializeTx(t))) });
     return txs.map((t, i) => (t instanceof Uint8Array ? b64ToBytes(r.transactions[i].signedTransaction) : attach(t, r.publicKey, b58decode(r.transactions[i].signature))));
   }
-  async signAndSendTransaction(tx: any, options?: { skipPreflight?: boolean; maxRetries?: number }) { const r = await this.signOne(tx, 'signAndSendTransaction', options); return { signature: r.signature as string }; }
+  async signAndSendTransaction(tx: any, options?: { skipPreflight?: boolean; maxRetries?: number }, chain?: string) { const r = await this.signOne(tx, 'signAndSendTransaction', options ? { skipPreflight: options.skipPreflight, maxRetries: options.maxRetries } : undefined, chain); return { signature: r.signature as string }; }
   /** Raw bytes in / raw bytes out (used by the Wallet Standard features). */
-  async signTransactionBytes(bytes: Uint8Array) { const r = await this.signOne(bytes, 'signTransaction'); return b64ToBytes(r.signedTransaction); }
+  async signTransactionBytes(bytes: Uint8Array, chain?: string) { const r = await this.signOne(bytes, 'signTransaction', undefined, chain); return b64ToBytes(r.signedTransaction); }
 }
 
 // ---------------------------------------------------------------- Wallet Standard
 const ICON = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="22" fill="#0b6e5f"/><path d="M48 18a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm-3 20h6v24c10-1 17-8 18-16h-8l12-14 12 14h-8c-1 17-14 30-28 30S22 63 21 46h-8l12-14 12 14h-8c1 8 8 15 18 16V38z" fill="#fff" transform="translate(0,-2) scale(.96) translate(2,3)"/></svg>');
 export const HARBOUR_ICON = ICON;
 export function registerWalletStandard(p: HarbourSolana) {
-  const chains = ['solana:mainnet', 'solana:devnet', 'solana:testnet'] as const;
+  // Mainnet and devnet are served (the request's `chain` routes it); testnet is not, so it is not advertised.
+  const chains = ['solana:mainnet', 'solana:devnet'] as const;
   const feats = ['standard:connect', 'standard:disconnect', 'standard:events', 'solana:signIn', 'solana:signMessage', 'solana:signTransaction', 'solana:signAndSendTransaction'] as const;
   const listeners = new Set<(c: { accounts?: unknown[] }) => void>();
   const account = () => (p.publicKey ? [Object.freeze({ address: p.publicKey.toBase58(), publicKey: p.publicKey.toBytes(), chains: [...chains], features: [...feats] })] : []);
@@ -101,8 +103,8 @@ export function registerWalletStandard(p: HarbourSolana) {
         return out;
       } },
       'solana:signMessage': { version: '1.1.0', signMessage: async (...inputs: Array<{ message: Uint8Array }>) => { const out = []; for (const i of inputs) { const r = await p.signMessage(i.message); out.push({ signedMessage: i.message, signature: r.signature }); } return out; } },
-      'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: versions, signTransaction: async (...inputs: Array<{ transaction: Uint8Array }>) => { const out = []; for (const i of inputs) out.push({ signedTransaction: await p.signTransactionBytes(i.transaction) }); return out; } },
-      'solana:signAndSendTransaction': { version: '1.0.0', supportedTransactionVersions: versions, signAndSendTransaction: async (...inputs: Array<{ transaction: Uint8Array; options?: any }>) => { const out = []; for (const i of inputs) { const r = await p.signAndSendTransaction(i.transaction, i.options); out.push({ signature: b58decode(r.signature) }); } return out; } },
+      'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: versions, signTransaction: async (...inputs: Array<{ transaction: Uint8Array; chain?: string }>) => { const out = []; for (const i of inputs) out.push({ signedTransaction: await p.signTransactionBytes(i.transaction, i.chain) }); return out; } },
+      'solana:signAndSendTransaction': { version: '1.0.0', supportedTransactionVersions: versions, signAndSendTransaction: async (...inputs: Array<{ transaction: Uint8Array; chain?: string; options?: any }>) => { const out = []; for (const i of inputs) { const r = await p.signAndSendTransaction(i.transaction, i.options, i.chain); out.push({ signature: b58decode(r.signature) }); } return out; } },
     },
   };
   const callback = (api: { register(...w: unknown[]): unknown }) => { try { api.register(wallet); } catch (e) { logError('wallet-standard register failed', e); } };

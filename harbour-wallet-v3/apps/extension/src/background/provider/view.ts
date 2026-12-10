@@ -24,7 +24,7 @@ import type { RpcCall } from './rpc';
 import type { Signer } from './service';
 import { codeKind } from '../../core/evmCode';
 
-export interface ViewDeps { perms: PermissionStore; rpc: RpcCall; networks: { list(): EvmNetwork[]; get(id: number): EvmNetwork | undefined }; signer: Signer; kv: KV; fetch?: typeof fetch; tokenMeta(chainId: number, addr: string): Promise<{ symbol: string; name: string; decimals: number } | null>; probeChainId(url: string): Promise<number>; solRpc?: (method: string, params: unknown[]) => Promise<any>;
+export interface ViewDeps { perms: PermissionStore; rpc: RpcCall; networks: { list(): EvmNetwork[]; get(id: number): EvmNetwork | undefined }; signer: Signer; kv: KV; fetch?: typeof fetch; tokenMeta(chainId: number, addr: string): Promise<{ symbol: string; name: string; decimals: number } | null>; probeChainId(url: string): Promise<number>; solRpc?: (method: string, params: unknown[], network?: 'solana' | 'solana-devnet') => Promise<any>;
   /** Fallback asset-change preview from the Harbour backend (null when unsupported for the chain). */
   simulate?: (chainId: number, tx: { from: string; to?: string; value: string; data?: string; gas?: string }) => Promise<import('../../core/harbour/client').SimResponse | null> }
 const netView = (n: EvmNetwork) => ({ chainId: n.chainId, id: n.id, name: n.name, symbol: n.symbol, testnet: n.testnet, custom: n.custom, explorer: n.explorer ?? null });
@@ -114,10 +114,10 @@ async function buildRawView(p: PendingRequest, d: ViewDeps): Promise<any> {
       return { ...base, message: { utf8: text, hex: bytesToHex(bytes), bytes: bytes.length, hidden: !!text && hasHiddenChars(text) }, siwe: siws ? { ...siws, issues: siwsIssues(siws, { host, address: conn?.solanaAddress ?? '' }) } : null };
     }
     case 'solSignTx': case 'solSignAll': case 'solSignSend': {
-      const me = conn?.solanaAddress ?? '';
+      const me = conn?.solanaAddress ?? ''; const net = p.params.network === 'solana-devnet' ? 'solana-devnet' as const : 'solana' as const;
       const txs = await Promise.all((p.params.transactions as string[]).map(async (t) => {
         try {
-          const bytes = b64ToBytes(t); let tx = parseSolTx(bytes); const rpc = d.solRpc;
+          const bytes = b64ToBytes(t); let tx = parseSolTx(bytes); const sr = d.solRpc; const rpc = sr ? (m: string, ps: unknown[]) => sr(m, ps, net) : undefined; // simulate on the request's cluster
           if (rpc) tx = await resolveLookupTables(tx, (a) => solAccountData(rpc, a));
           const v: any = { ok: true, ...describeSolTx(bytes, me, tx) };
           if (rpc && me) {
@@ -132,7 +132,7 @@ async function buildRawView(p: PendingRequest, d: ViewDeps): Promise<any> {
       }));
       // Drainer patterns found by simulation are lifted to the request level so the approval needs the high-risk acknowledgement.
       const crit = [...new Set(txs.flatMap((t: any) => (t.warnings ?? []).filter((w: string) => w === 'tokenOwnerChanged' || w === 'tokenDelegated')))];
-      return { ...base, solTransactions: txs, send: p.kind === 'solSignSend', ...(crit.length ? { warnings: [...new Set([...((base as any).warnings ?? []), ...crit])] } : {}) };
+      return { ...base, solTransactions: txs, send: p.kind === 'solSignSend', solNetwork: { id: net, name: net === 'solana-devnet' ? 'Solana Devnet' : 'Solana', testnet: net === 'solana-devnet' }, ...(crit.length ? { warnings: [...new Set([...((base as any).warnings ?? []), ...crit])] } : {}) };
     }
   }
   return base;

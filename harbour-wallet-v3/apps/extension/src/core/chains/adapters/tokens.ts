@@ -7,7 +7,7 @@ import type { ChainInfo } from '../types';
 import type { Fetcher } from './types';
 import { endpointsOf, postJ, getJ, rpc } from './net';
 import { base58CheckDecode, base58Decode, bytesToHex, toBig } from './codec';
-import { solanaRpcUrl } from '../../rpc';
+import { solanaRpcUrls, isSolanaNetwork } from '../../rpc';
 import { GATEWAY_URL } from '../../../kit/endpoints';
 import { firstOf, formatUnits } from './types';
 
@@ -18,7 +18,7 @@ export interface ChainTokenMeta { address: string; name: string; symbol: string;
 export type ChainProbe = { ok: true; token: ChainTokenMeta; needsManual?: boolean } | { ok: false; code: TokenFailure; error: string };
 export type ChainTokenBalance = { ok: true; raw: string; formatted: string } | { ok: false; error: string };
 
-export const TOKEN_CHAINS: Record<string, TokenStandard> = { solana: 'SPL', tron: 'TRC20', ton: 'JETTON', sui: 'COIN', aptos: 'COIN' };
+export const TOKEN_CHAINS: Record<string, TokenStandard> = { solana: 'SPL', 'solana-devnet': 'SPL', tron: 'TRC20', ton: 'JETTON', sui: 'COIN', aptos: 'COIN' };
 export const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
 const NET_ERR: ChainProbe = { ok: false, code: 'NETWORK_ERROR', error: 'Could not reach the network. Check your connection and try again.' };
 const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -31,10 +31,10 @@ export const isTonAddress = (a: string): boolean => /^[A-Za-z0-9_-]{48}$/.test(a
 export const isMoveCoinType = (a: string): boolean => /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$/.test(a) && a.length <= 160;
 /** Aptos fungible-asset metadata object address. */
 export const isAptosFaAddress = (a: string): boolean => /^0x[0-9a-fA-F]{1,64}$/.test(a);
-export const validTokenAddress = (chainId: string, a: string): boolean => (chainId === 'solana' ? isSolanaAddress(a) : chainId === 'tron' ? isTronAddress(a) : chainId === 'ton' ? isTonAddress(a) : chainId === 'sui' ? isMoveCoinType(a) : chainId === 'aptos' ? isMoveCoinType(a) || isAptosFaAddress(a) : false);
+export const validTokenAddress = (chainId: string, a: string): boolean => (isSolanaNetwork(chainId) ? isSolanaAddress(a) : chainId === 'tron' ? isTronAddress(a) : chainId === 'ton' ? isTonAddress(a) : chainId === 'sui' ? isMoveCoinType(a) : chainId === 'aptos' ? isMoveCoinType(a) || isAptosFaAddress(a) : false);
 
 // ---------- Solana ----------
-const solUrls = (chain: ChainInfo) => [solanaRpcUrl(), ...endpointsOf(chain)].filter((u, i, a) => u && a.indexOf(u) === i);
+const solUrls = (chain: ChainInfo) => solanaRpcUrls(chain.id); // the network's own list (mainnet or devnet)
 export async function splBalance(chain: ChainInfo, owner: string, mint: string, decimals: number, f: Fetcher): Promise<ChainTokenBalance> {
   try {
     const accounts = await firstOf(solUrls(chain), async (u) => {
@@ -63,7 +63,8 @@ export async function probeSpl(chain: ChainInfo, mint: string, f: Fetcher): Prom
   if (!TOKEN_PROGRAMS.includes(v.owner) || parsed?.type !== 'mint') return { ok: false, code: 'NOT_A_TOKEN', error: 'This address is not an SPL token mint.' };
   const decimals = Number(parsed.info?.decimals);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return { ok: false, code: 'NOT_A_TOKEN', error: 'This mint reports invalid decimals.' };
-  const meta = await jupiterMeta(mint, decimals, f);
+  // Jupiter's index is mainnet only: on devnet the same address can name an unrelated mainnet token, so the user types the name.
+  const meta = chain.testnet ? null : await jupiterMeta(mint, decimals, f);
   return { ok: true, token: { address: mint, name: meta?.name ?? '', symbol: meta?.symbol ?? '', decimals, standard: 'SPL' }, needsManual: !meta };
 }
 /** Best-effort name/symbol. The id AND decimals must match the on-chain mint or the hit is ignored (a lookalike cannot spoof the card). */
@@ -208,7 +209,7 @@ export async function probeAptosAsset(chain: ChainInfo, asset: string, f: Fetche
 
 export function probeChainToken(chain: ChainInfo, address: string, f: Fetcher): Promise<ChainProbe> {
   const a = address.trim();
-  if (chain.id === 'solana') return probeSpl(chain, a, f);
+  if (isSolanaNetwork(chain.id)) return probeSpl(chain, a, f);
   if (chain.id === 'tron') return probeTrc20(chain, a, f);
   if (chain.id === 'ton') return probeJetton(chain, a, f);
   if (chain.id === 'sui') return probeSuiCoin(chain, a, f);
@@ -216,7 +217,7 @@ export function probeChainToken(chain: ChainInfo, address: string, f: Fetcher): 
   return Promise.resolve({ ok: false, code: 'UNSUPPORTED_NETWORK', error: 'Custom tokens are not supported on this network yet.' });
 }
 export function chainTokenBalance(chain: ChainInfo, owner: string, token: { address: string; decimals: number }, f: Fetcher): Promise<ChainTokenBalance> {
-  if (chain.id === 'solana') return splBalance(chain, owner, token.address, token.decimals, f);
+  if (isSolanaNetwork(chain.id)) return splBalance(chain, owner, token.address, token.decimals, f);
   if (chain.id === 'tron') return trc20Balance(chain, owner, token.address, token.decimals, f);
   if (chain.id === 'ton') return jettonBalance(chain, owner, token.address, token.decimals, f);
   if (chain.id === 'sui') return suiCoinBalance(chain, owner, token.address, token.decimals, f);

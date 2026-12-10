@@ -17,6 +17,10 @@ const ALL_ASSETS: StakeAssetDef[] = [
     protocol: 'Lido liquid staking (stETH)' },
   { chainId: 'solana', family: 'solana', symbol: 'SOL', decimals: 9, minStake: '1000000000', lockDays: null, validatorsList: 'solana', claimableRewards: false, supportsRedelegate: false,
     protocol: 'Native stake accounts' },
+  // Devnet: same stake program and flow on the test cluster (validators read live; no names list). Not in the Earn list (loadList skips
+  // test networks); reached from the Solana Devnet asset.
+  { chainId: 'solana-devnet', family: 'solana', symbol: 'SOL', decimals: 9, minStake: '1000000000', lockDays: null, validatorsList: null, claimableRewards: false, supportsRedelegate: false,
+    protocol: 'Native stake accounts (devnet)' },
   { chainId: 'smartchain', family: 'bsc', symbol: 'BNB', decimals: 18, minStake: '1000000000000000000', lockDays: 7, validatorsList: 'smartchain', claimableRewards: false, supportsRedelegate: true,
     protocol: 'BNB Chain StakeHub' },
   cosmos('cosmos', 'ATOM'),

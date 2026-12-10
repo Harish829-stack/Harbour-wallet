@@ -22,6 +22,12 @@ providers:
       - id: quicknode
         rps: 15
         url_env: {ethereum: QUICKNODE_ETH_URL, base: QUICKNODE_BASE_URL}
+  # Solana mainnet/devnet RPC (https://{mainnet|devnet}.helius-rpc.com). Same key as the /v1/gw/helius proxy.
+  helius:
+    adapter: url
+    url_template: "https://{network}.helius-rpc.com/?api-key={key}"
+    keys:
+      - {id: helius, key_env: HELIUS_API_KEY, rps: 10}
   # Fixed public endpoints taken from chains.yaml upstreams `url:` (no secret in them). Used for
   # chains Alchemy/Infura do not serve; each endpoint gets its own rate budget (rps).
   public:

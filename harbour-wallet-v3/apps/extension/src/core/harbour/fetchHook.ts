@@ -2,9 +2,10 @@
 // `${HB_API_URL}/v1/rpc/<chain>` for Harbour networks; this wrapper signs those requests with the device key and turns
 // `eth_sendRawTransaction` into POST /v1/tx/<chain>/broadcast (sender checks, tracking, idempotency, friendly errors).
 // viem clients, the activity engine, gas quotes and dApp calls therefore all use the backend without changes.
-import { HB_API_URL, evmIdOfBackend } from './config';
+import { HB_API_URL, familyOfBackend } from './config';
 import { signedRequest, broadcastTx, setRawFetch, HarbourApiError } from './client';
 import { keccak256 } from 'viem';
+import { b58decode, b58encode, b64ToBytes } from '../provider/base58';
 
 const PREFIX = `${HB_API_URL}/v1/rpc/`;
 const GW_PREFIX = `${HB_API_URL}/v1/gw/`;
@@ -59,8 +60,52 @@ async function viaPublic(chain: string, body: string, id: unknown, send: Send, s
   return rpcReply(id, { error: { code: -32000, message: 'This network is not available right now. Please try again later.', data: { harbour: 'unknown_chain' } } });
 }
 
+/** The id of a signed Solana transaction is its first signature (sendTransaction params: [tx, { encoding }], base58 by default). */
+export function solanaTxSignature(params: unknown): string | null {
+  try {
+    const p = params as any[]; if (!Array.isArray(p) || typeof p[0] !== 'string') return null;
+    const enc = p[1]?.encoding ?? 'base58';
+    const raw = enc === 'base64' ? b64ToBytes(p[0]) : enc === 'base58' ? b58decode(p[0]) : null; if (!raw || !raw.length) return null;
+    let n = 0, off = 0; for (let shift = 0; off < raw.length && off < 3; shift += 7) { const c = raw[off++]; n |= (c & 0x7f) << shift; if (!(c & 0x80)) break; }
+    return n >= 1 && raw.length >= off + 64 * n ? b58encode(raw.subarray(off, off + 64)) : null;
+  } catch { return null; }
+}
+
+/** Solana networks served by the API: sendTransaction goes through the RPC proxy (rpc-gateway broadcasts it to several upstreams); the
+ *  answer must be the transaction's own signature. Reads that the API cannot answer (unreachable, every upstream down) are retried on the
+ *  network's public endpoints, as the extension did before Solana was a Harbour network. */
+async function solanaRpc(chain: string, body: string, parsed: any, signal: AbortSignal | undefined, send: Send | undefined): Promise<Response> {
+  const isSend = !!parsed && !Array.isArray(parsed) && parsed.method === 'sendTransaction';
+  const own = isSend ? solanaTxSignature(parsed.params) : null;
+  if (isSend && !own) return rpcReply(parsed.id, { error: { code: -32602, message: 'Invalid transaction.', data: { harbour: 'bad_request' } } });
+  try {
+    const res = await signedRequest('POST', `/v1/rpc/${chain}`, body, { 'X-HB-Session': sessionFor(chain) }, signal);
+    if (res.status === 404 || !res.ok) {
+      const b = await res.clone().json().catch(() => ({}));
+      if (send && res.status === 404 && b?.error?.code === 'unknown_chain') { markUnserved(chain); return viaPublic(chain, body, parsed?.id, send, signal); }
+      if (res.status === 429) return res;
+      if (send && !isSend) return viaPublic(chain, body, parsed?.id, send, signal);
+      return rpcReply(parsed?.id, { error: { code: -32000, message: b?.error?.message ?? 'Network busy, please try again.', data: { harbour: 'upstream' } } });
+    }
+    const j: any = await res.clone().json().catch(() => null);
+    if (isSend) {
+      if (typeof j?.result === 'string' && j.result !== own) return rpcReply(parsed.id, { error: { code: -32000, message: 'Harbour could not confirm this transaction. Check your activity before trying again.', data: { harbour: 'bad_hash' } } });
+      return res;
+    }
+    // Every backend upstream failed (rpc-gateway's -32098): the public endpoints may still answer a read.
+    const gwDown = (r: any) => r?.error?.code === -32098;
+    if (send && (Array.isArray(j) ? j.some(gwDown) : gwDown(j))) return viaPublic(chain, body, parsed?.id, send, signal);
+    return res;
+  } catch (e: any) {
+    if (signal?.aborted) throw e;
+    if (send && !isSend) return viaPublic(chain, body, parsed?.id, send, signal);
+    return rpcReply(parsed?.id, { error: { code: -32000, message: e instanceof HarbourApiError ? e.message : 'Network busy, please try again.', data: { harbour: 'upstream' } } });
+  }
+}
+
 export async function harbourRpc(chain: string, body: string, signal?: AbortSignal, send?: Send): Promise<Response> {
   let parsed: any; try { parsed = JSON.parse(body); } catch { parsed = null; }
+  if (familyOfBackend(chain) === 'solana') return solanaRpc(chain, body, parsed, signal, send);
   if (parsed && !Array.isArray(parsed) && parsed.method === 'eth_sendRawTransaction' && typeof parsed.params?.[0] === 'string') {
     try {
       const r = await broadcastTx(chain, parsed.params[0], sessionFor(chain));
@@ -119,7 +164,7 @@ export function makeHarbourFetch(base: typeof fetch): typeof fetch {
     if (url.startsWith(GW_PREFIX) || SERVICE_PREFIXES.some((p) => url.startsWith(p))) return harbourGateway(url, init ?? (input instanceof Request ? { method: input.method, headers: input.headers } : undefined), base);
     if (!url.startsWith(PREFIX)) return base(input, init);
     const chain = url.slice(PREFIX.length).split(/[/?#]/)[0];
-    if (!evmIdOfBackend(chain) || (init?.method ?? 'GET').toUpperCase() !== 'POST' || typeof init?.body !== 'string') return base(input, init);
+    if (!familyOfBackend(chain) || (init?.method ?? 'GET').toUpperCase() !== 'POST' || typeof init?.body !== 'string') return base(input, init);
     // Public endpoints go through this same wrapper, so a keyed gateway endpoint among them is still signed.
     const send: Send = (u, i) => wrapped(u, i);
     if (isUnserved(chain)) { let id: unknown = null; try { id = JSON.parse(init.body)?.id ?? null; } catch { /* batch or invalid: null id */ } return viaPublic(chain, init.body, id, send, init.signal ?? undefined); }

@@ -8,7 +8,7 @@ import { recordNet } from './netStatus';
 import { logWarn } from '../core/logger';
 import { evmChains } from '../core/chains/index';
 import { getRpcUrls } from '../core/chains/rpcUrls';
-import { solanaRpcUrls } from '../core/rpc';
+import { solanaPublicRpcUrls, SOLANA_NETWORKS } from '../core/rpc';
 
 const ATTEMPT_TIMEOUT_MS = 10_000;
 // Methods that legitimately take longer than 10 s on a healthy node (Solana getSupply walks the non-circulating accounts): cutting
@@ -29,7 +29,8 @@ function buildPools(now = Date.now()): Pools {
   const byUrl = new Map<string, string>(); const urls = new Map<string, string[]>();
   const add = (key: string, list: string[]) => { if (list.length < 2) return; urls.set(key, list); for (const u of list) if (!byUrl.has(norm(u))) byUrl.set(norm(u), key); };
   for (const c of evmChains()) add(`evm:${c.evmChainId}`, getRpcUrls(c));
-  add('solana', solanaRpcUrls());
+  // Public Solana endpoints per network (a Harbour-served network's proxy URL is a single entry and fails over inside the backend).
+  for (const n of SOLANA_NETWORKS) add(n, solanaPublicRpcUrls(n));
   pools = { byUrl, urls }; builtAt = now;
   return pools;
 }

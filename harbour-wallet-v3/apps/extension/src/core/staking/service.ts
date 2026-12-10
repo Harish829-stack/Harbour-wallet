@@ -18,7 +18,8 @@ export interface StakeEnv {
   f: Fetcher;
   /** EVM JSON-RPC urls for a chain (user override first). */
   rpcUrls: (chain: ChainInfo) => string[];
-  solUrls: () => string[];
+  /** Solana JSON-RPC urls of a network ('solana' or 'solana-devnet'). */
+  solUrls: (chainId?: string) => string[];
   /** Polkadot staking api (tests inject a fake). */
   dotApi?: () => Promise<any>;
 }
@@ -31,7 +32,7 @@ export async function loadDetails(env: StakeEnv, chainId: string, address: strin
   const meta = def.validatorsList ? await loadValidatorList(def.validatorsList, env.f) : { list: [], source: 'network' as const };
   switch (def.family) {
     case 'cosmos': { const r = await fetchCosmosOverview(chain, address, env.f, meta.list); return { ...r, validatorsSource: meta.source }; }
-    case 'solana': { const r = await fetchSolanaOverview(env.solUrls(), address, env.f, meta.list); return { ...r, validatorsSource: meta.source }; }
+    case 'solana': { const r = await fetchSolanaOverview(env.solUrls(chainId), address, env.f, meta.list, chainId); return { ...r, validatorsSource: meta.source }; }
     case 'lido': { const r = await fetchLidoOverview(env.f, env.rpcUrls(chain), address); return { ...r, validatorsSource: 'protocol' }; }
     case 'bsc': { const r = await fetchBscOverview(env.f, env.rpcUrls(chain), address, meta.list); return { ...r, validatorsSource: meta.source }; }
     case 'tron': { const r = await fetchTronOverview(chain, address, env.f, meta.list); return { ...r, validatorsSource: meta.list.length ? meta.source : 'network' }; }
@@ -47,7 +48,8 @@ export function toListItem(def: StakeAssetDef, o: StakeOverview): StakeListItem 
 }
 /** One row per supported asset. A failed asset keeps its row with `error` (never a fake zero). Bounded concurrency. */
 export async function loadList(env: StakeEnv, addressOf: (chain: ChainInfo) => string, only?: string[], limit = 4): Promise<StakeListItem[]> {
-  const defs = STAKING_ASSETS.filter((d) => !only || only.includes(d.chainId));
+  // Test networks (Solana devnet) only when asked for by name: the Earn list is real-value staking.
+  const defs = STAKING_ASSETS.filter((d) => (only ? only.includes(d.chainId) : !chainById(d.chainId)?.testnet));
   const out: StakeListItem[] = new Array(defs.length); let i = 0;
   const worker = async () => {
     while (i < defs.length) {

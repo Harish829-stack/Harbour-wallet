@@ -9,6 +9,8 @@ import { plainLabel } from '../provider/displayText';
 import { normalizeOrigin } from '../provider/origin';
 
 export const SOLANA_MAINNET_CAIP = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+/** Solana devnet (CAIP-2: first 32 characters of the devnet genesis hash). Signing requests carry it to the worker, which simulates on devnet. */
+export const SOLANA_DEVNET_CAIP = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 export const EVM_METHODS_SUPPORTED = ['personal_sign', 'eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4', 'eth_sendTransaction', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset'] as const;
 export const SOLANA_METHODS_SUPPORTED = ['solana_signMessage', 'solana_signTransaction'] as const;
 export const EVENTS_SUPPORTED = ['chainChanged', 'accountsChanged'] as const;
@@ -43,14 +45,14 @@ export interface SupportedNamespace { chains: string[]; methods: string[]; event
 export const evmCaip = (id: number) => `eip155:${id}`;
 export const parseEvmCaip = (c: unknown): number | null => { const m = typeof c === 'string' ? /^eip155:([1-9]\d{0,14})$/.exec(c) : null; return m ? Number(m[1]) : null; };
 
-/** What Harbour can offer for this account: every wallet EVM network, plus Solana mainnet when the account has a Solana address. */
+/** What Harbour can offer for this account: every wallet EVM network, plus Solana mainnet and devnet when the account has a Solana address. */
 export function supportedNamespaces(account: WcAccountInfo, evmChainIds: number[]): Record<string, SupportedNamespace> {
   const out: Record<string, SupportedNamespace> = {};
   if (account.evm && evmChainIds.length) {
     const chains = evmChainIds.map(evmCaip);
     out.eip155 = { chains, methods: [...EVM_METHODS_SUPPORTED], events: [...EVENTS_SUPPORTED], accounts: chains.map((c) => `${c}:${account.evm}`) };
   }
-  if (account.solana) out.solana = { chains: [SOLANA_MAINNET_CAIP], methods: [...SOLANA_METHODS_SUPPORTED], events: [], accounts: [`${SOLANA_MAINNET_CAIP}:${account.solana}`] };
+  if (account.solana) { const chains = [SOLANA_MAINNET_CAIP, SOLANA_DEVNET_CAIP]; out.solana = { chains, methods: [...SOLANA_METHODS_SUPPORTED], events: [], accounts: chains.map((c) => `${c}:${account.solana}`) }; }
   return out;
 }
 
@@ -117,7 +119,7 @@ export function mapRequest(r: WcSessionRequest, approvedChains: string[], approv
   if (method === 'solana_signTransaction') {
     const o = params as any; if (!o || typeof o.transaction !== 'string') return { ok: false, code: 5001, message: 'Only { transaction } (base64) is supported.' };
     try { b64ToBytes(o.transaction); } catch { return { ok: false, code: 5001, message: 'The transaction is not base64.' }; }
-    return { ok: true, ns: 'solana', method: 'signTransaction', params: { transaction: o.transaction }, solana: 'transaction' };
+    return { ok: true, ns: 'solana', method: 'signTransaction', params: { transaction: o.transaction, chain: r.chainId === SOLANA_DEVNET_CAIP ? SOLANA_DEVNET_CAIP : SOLANA_MAINNET_CAIP }, solana: 'transaction' };
   }
   return { ok: false, code: WC_ERR.UNSUPPORTED_METHODS, message: 'Unsupported method.' };
 }

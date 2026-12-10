@@ -86,6 +86,8 @@ type UpstreamConfig struct {
 	Key         string
 	Secret      string
 	Timeout     time.Duration
+	// Family of the chain ("evm", "solana"): selects the head and health calls an upstream makes.
+	Family string
 }
 
 // UpstreamFactory constructs an Upstream; adapters register one by name.
@@ -124,6 +126,9 @@ var deterministicMsgs = []string{
 	"replacement transaction underpriced", "intrinsic gas too low", "gas limit",
 	"invalid sender", "method not found", "does not exist", "not supported",
 	"max fee per gas less than block base fee", "transaction underpriced",
+	// Solana: a failed preflight or a duplicate send is the same answer on every node.
+	"transaction simulation failed", "already been processed", "signature verification failure",
+	"failed to deserialize", "invalid transaction",
 }
 
 // Classify decides whether an outcome should fail over.
@@ -205,7 +210,8 @@ const (
 // MethodKind classifies a method name.
 func MethodKind(method string) Kind {
 	switch method {
-	case "eth_sendRawTransaction", "eth_sendRawTransactionConditional":
+	case "eth_sendRawTransaction", "eth_sendRawTransactionConditional",
+		"sendTransaction": // Solana: a signed transaction, broadcast like an EVM raw transaction
 		return KindWrite
 	}
 	for _, p := range []string{"admin_", "personal_", "miner_", "engine_", "debug_setHead", "eth_sign", "eth_sendTransaction", "eth_subscribe", "eth_unsubscribe", "eth_newFilter", "eth_newBlockFilter", "eth_newPendingTransactionFilter", "eth_getFilterChanges", "eth_uninstallFilter"} {

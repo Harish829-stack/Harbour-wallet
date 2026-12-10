@@ -148,6 +148,9 @@ func snippet(b []byte) string {
 // Head returns latest and finalized block numbers. When the finalized block is due (every FinalizedEvery) both are
 // asked in one JSON-RPC batch, so a head poll is one HTTP round trip.
 func (u *Upstream) Head(ctx context.Context) (rpc.Head, error) {
+	if u.cfg.Family == "solana" {
+		return u.solanaHead(ctx)
+	}
 	h := rpc.Head{At: time.Now()}
 	u.mu.Lock()
 	fin, fresh, noBatch := u.finalized, time.Since(u.finAt) < FinalizedEvery, u.noBatch
@@ -284,9 +287,13 @@ func (u *Upstream) post(ctx context.Context, body []byte) ([]byte, int, error) {
 	return rb, resp.StatusCode, err
 }
 
-// Health probes eth_chainId.
+// Health probes eth_chainId (Solana: getSlot).
 func (u *Upstream) Health(ctx context.Context) error {
-	resp, err := u.Call(ctx, &rpc.Request{Method: "eth_chainId", Params: json.RawMessage("[]")})
+	req := &rpc.Request{Method: "eth_chainId", Params: json.RawMessage("[]")}
+	if u.cfg.Family == "solana" {
+		req = &rpc.Request{Method: "getSlot", Params: json.RawMessage(`[{"commitment":"confirmed"}]`)}
+	}
+	resp, err := u.Call(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -303,4 +310,46 @@ func ParseQuantity(raw json.RawMessage) (uint64, error) {
 		return 0, fmt.Errorf("quantity: %w", err)
 	}
 	return strconv.ParseUint(strings.TrimPrefix(s, "0x"), 16, 64)
+}
+
+// solanaHead reads the slot at "confirmed" (latest) and, every FinalizedEvery, at "finalized". Slots play the role of
+// block numbers for the pool's lag scoring and cache finality; Solana has no eth_blockNumber.
+func (u *Upstream) solanaHead(ctx context.Context) (rpc.Head, error) {
+	h := rpc.Head{At: time.Now()}
+	latest, err := u.solanaSlot(ctx, "confirmed")
+	if err != nil {
+		return h, err
+	}
+	h.Latest = latest
+	u.mu.Lock()
+	fresh := time.Since(u.finAt) < FinalizedEvery
+	u.mu.Unlock()
+	if !fresh {
+		fin, ferr := u.solanaSlot(ctx, "finalized")
+		u.mu.Lock()
+		if ferr == nil && fin > 0 {
+			u.finalized = fin
+		}
+		u.finAt = time.Now()
+		u.mu.Unlock()
+	}
+	u.mu.Lock()
+	h.Finalized = u.finalized
+	u.mu.Unlock()
+	return h, nil
+}
+
+func (u *Upstream) solanaSlot(ctx context.Context, commitment string) (uint64, error) {
+	resp, err := u.Call(ctx, &rpc.Request{Method: "getSlot", Params: json.RawMessage(`[{"commitment":"` + commitment + `"}]`)})
+	if err != nil {
+		return 0, err
+	}
+	if resp.Error != nil {
+		return 0, resp.Error
+	}
+	var slot uint64
+	if err := json.Unmarshal(resp.Result, &slot); err != nil {
+		return 0, fmt.Errorf("getSlot: %w", err)
+	}
+	return slot, nil
 }

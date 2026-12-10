@@ -154,10 +154,12 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	d := deviceFrom(ctx)
 	chainName := chi.URLParam(r, "chain")
-	if _, ok := s.cfg.Chains[chainName]; !ok {
+	chainCfg, known := s.cfg.Chains[chainName]
+	if !known {
 		writeErr(w, http.StatusNotFound, "unknown_chain", "This network isn't supported.", false)
 		return
 	}
+	solana := chainCfg.Family == "solana"
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "Invalid request.", false)
@@ -178,7 +180,13 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, q := range reqs {
-		if !s.rpcAllow[q.Method] {
+		allowed := s.rpcAllow[q.Method]
+		if solana {
+			// Solana networks: the wallet's own read set plus sendTransaction (broadcast by rpc-gateway like a raw EVM tx).
+			// getProgramAccounts is limited to the Stake-program lookup the wallet makes (boundedSolana).
+			allowed = solProxyMethods[q.Method] && boundedSolana(rpcCall{Method: q.Method, Params: q.Params}) == nil
+		}
+		if !allowed {
 			writeJSON(w, http.StatusOK, rpc.NewGatewayError(q.ID, rpc.CodeMethodNotAllowed, "method_not_allowed",
 				"Method not available", false, nil))
 			return

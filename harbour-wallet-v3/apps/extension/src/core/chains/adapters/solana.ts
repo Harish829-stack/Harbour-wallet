@@ -1,8 +1,8 @@
 import type { BalanceAdapter } from './types';
 import { fail, okRaw, jsonPost, firstOf } from './types';
-import { solanaRpcUrl } from '../../rpc';
+import { solanaRpcUrls } from '../../rpc';
 export const solanaBalance: BalanceAdapter = async (chain, address, f) => {
-  const urls = [solanaRpcUrl(), ...(chain.endpoints ?? [])].filter((u, i, a) => u && a.indexOf(u) === i);
+  const urls = solanaRpcUrls(chain.id); // mainnet or devnet: the network's own list, never the other cluster's
   try {
     const lamports = await firstOf(urls, async (u) => {
       const j = await jsonPost(f, u, { jsonrpc: '2.0', id: 1, method: 'getBalance', params: [address, { commitment: 'confirmed' }] });

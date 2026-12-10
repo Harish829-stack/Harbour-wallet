@@ -49,6 +49,9 @@ func BuildChains(cfg *config.Config, rpcURL, rpcToken string) (map[string]Chain,
 	out := map[string]Chain{}
 	for _, name := range cfg.ChainNames() {
 		ch := cfg.Chains[name]
+		if ch.Family != "evm" {
+			continue // only EVM sends are tracked here (POST /v1/tx); Solana is served by the RPC proxy only
+		}
 		f, err := registry.ChainClients.Get(ch.Family)
 		if err != nil {
 			return nil, err

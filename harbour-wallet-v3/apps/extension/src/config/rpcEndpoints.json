@@ -19,5 +19,6 @@
     "11155111": ["https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.ankr.com/eth_sepolia", "https://sepolia.drpc.org", "https://1rpc.io/sepolia", "https://rpc.sepolia.org"]
   },
   "solana": ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com", "https://rpc.ankr.com/solana", "https://solana.drpc.org"],
+  "solanaDevnet": ["https://api.devnet.solana.com"],
   "protected": { "1": "https://rpc.flashbots.net/fast", "56": "https://rpc-bsc.48.club" }
 }

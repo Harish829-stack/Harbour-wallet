@@ -380,17 +380,27 @@ func (g *Gateway) hedged(ctx context.Context, p *Pool, first *member, req *rpc.R
 // purpose: the same raw transaction is idempotent by hash. Never hedged.
 func (g *Gateway) broadcast(ctx context.Context, p *Pool, req *rpc.Request) *rpc.Response {
 	params := splitParams(req.Params)
-	var rawHex string
-	if len(params) > 0 {
-		_ = json.Unmarshal(params[0], &rawHex)
+	var txHash string
+	if p.cfg.Family == "solana" {
+		// sendTransaction [tx, {encoding}]: the transaction id is its first signature.
+		sig, ok := solanaTxSignature(params)
+		if !ok || req.Method != "sendTransaction" {
+			return &rpc.Response{Error: &rpc.Error{Code: -32602, Message: "invalid transaction"}}
+		}
+		txHash = sig
+	} else {
+		var rawHex string
+		if len(params) > 0 {
+			_ = json.Unmarshal(params[0], &rawHex)
+		}
+		raw, err := hex.DecodeString(strings.TrimPrefix(rawHex, "0x"))
+		if err != nil || len(raw) == 0 || req.Method == "sendTransaction" {
+			return &rpc.Response{Error: &rpc.Error{Code: -32602, Message: "invalid raw transaction"}}
+		}
+		h := sha3.NewLegacyKeccak256()
+		h.Write(raw)
+		txHash = "0x" + hex.EncodeToString(h.Sum(nil))
 	}
-	raw, err := hex.DecodeString(strings.TrimPrefix(rawHex, "0x"))
-	if err != nil || len(raw) == 0 {
-		return &rpc.Response{Error: &rpc.Error{Code: -32602, Message: "invalid raw transaction"}}
-	}
-	h := sha3.NewLegacyKeccak256()
-	h.Write(raw)
-	txHash := "0x" + hex.EncodeToString(h.Sum(nil))
 
 	tried := map[*member]bool{}
 	var triedIDs []string
@@ -451,7 +461,8 @@ func (g *Gateway) broadcast(ctx context.Context, p *Pool, req *rpc.Request) *rpc
 func isAlreadyKnown(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "already known") || strings.Contains(m, "known transaction") ||
-		strings.Contains(m, "already imported") || strings.Contains(m, "alreadyknown")
+		strings.Contains(m, "already imported") || strings.Contains(m, "alreadyknown") ||
+		strings.Contains(m, "already been processed") // Solana: the same signed transaction landed through another node
 }
 
 // splitLogs breaks large eth_getLogs ranges into chunks every provider accepts.

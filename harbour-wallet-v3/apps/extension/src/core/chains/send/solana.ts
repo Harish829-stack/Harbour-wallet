@@ -5,12 +5,13 @@ import type { ChainInfo } from '../types';
 import type { BuiltTx, FeeTierId, SendEnv, SendFamily, SendQuote, TxStatus } from './types';
 import { SendError } from './types';
 import { MSG, firstOf, fundsIssues, issue, rpc, sub0, formatUnits } from './util';
-import { solanaRpcUrl } from '../../rpc';
+import { solanaRpcUrls } from '../../rpc';
 
 const BASE_FEE = 5000n; // lamports per signature
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 const MAX_PRICE = 2_000_000; // micro-lamports per compute unit: hard ceiling so a spike cannot drain the wallet
-const urls = (c: ChainInfo) => Array.from(new Set([...(c.endpoints ?? []), (() => { try { return solanaRpcUrl(); } catch { return ''; } })()].filter(Boolean)));
+// The network's own list (mainnet or devnet, core/rpc.ts): the Harbour proxy when it serves the network, else the public endpoints.
+const urls = (c: ChainInfo) => solanaRpcUrls(c.id);
 const call = (env: SendEnv, c: ChainInfo, m: string, params: unknown[]) => firstOf(urls(c), (u) => rpc(env.fetch, u, m, params));
 
 interface Ctx { blockhash: string; price: Record<FeeTierId, number>; limit: number; token?: { program: number; senderAta: string; recipientAta: string; createAta: boolean; decimals: number }; rent: bigint; recipientExists: boolean }

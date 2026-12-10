@@ -173,7 +173,7 @@ export const CustomTokenDetailScreen: React.FC<Ctx> = (c) => {
         </div>
         <div style={{ background: T.bgAlt, borderRadius: 14, padding: 14, marginTop: 22, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
           {[['Network', net?.name ?? ''], ['Type', nonEvm ? (STANDARD_LABEL[tk?.standard as TokenStandard] ?? 'Token') : 'ERC20'], ['Decimals', String(t.decimals)]].map(([k, v]) => <div key={k} style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: T.sub }}>{k}</span><span style={{ fontWeight: 600 }}>{v}</span></div>)}
-          <div><div style={{ color: T.sub, marginBottom: 4 }}>{nonEvm === 'solana' ? 'Mint' : 'Contract'}</div><div style={{ fontFamily: 'monospace', wordBreak: 'break-all', fontWeight: 600 }}>{t.address}</div>
+          <div><div style={{ color: T.sub, marginBottom: 4 }}>{TOKEN_CHAINS[nonEvm ?? ''] === 'SPL' ? 'Mint' : 'Contract'}</div><div style={{ fontFamily: 'monospace', wordBreak: 'break-all', fontWeight: 600 }}>{t.address}</div>
             <div style={{ display: 'flex', gap: 16, marginTop: 8 }}>
               <button type="button" onClick={() => navigator.clipboard?.writeText(t.address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })} style={{ background: 'none', border: 'none', color: T.accent, fontWeight: 700, cursor: 'pointer', padding: 0 }}>{copied ? 'Copied' : 'Copy'}</button>
               {link && <a href={link} target="_blank" rel="noreferrer" style={{ color: T.accent, fontWeight: 700 }}>View on explorer ↗</a>}
@@ -213,7 +213,7 @@ export const AddChainTokenScreen: React.FC<Ctx> = (c) => {
   useEffect(() => {
     const my = ++seq.current; setErr('');
     if (!address) { setLook({ state: 'idle' }); return; }
-    if (!validTokenAddress(chainKey, address)) { setLook({ state: 'error', code: 'INVALID_ADDRESS', error: chainKey === 'solana' ? 'Enter a valid token mint address.' : 'Enter a valid TRC-20 contract address (starts with T).' }); return; }
+    if (!validTokenAddress(chainKey, address)) { setLook({ state: 'error', code: 'INVALID_ADDRESS', error: std === 'SPL' ? 'Enter a valid token mint address.' : 'Enter a valid TRC-20 contract address (starts with T).' }); return; }
     setLook({ state: 'loading' });
     const t = setTimeout(async () => {
       const r = await c.bg({ type: 'chainDataTokenProbe', chain: chainKey, address }).catch(() => ({ ok: false, code: 'NETWORK_ERROR', error: 'Could not reach the network. Check your connection and try again.' }));
@@ -238,9 +238,9 @@ export const AddChainTokenScreen: React.FC<Ctx> = (c) => {
       <Btn disabled={!canAdd} onClick={add}>{busy ? 'Adding…' : 'Add token'}</Btn>
     </>}>
       <NetworkBadge name={ch.name} id={ch.id} onChange={c.nav.pop} />
-      <FieldLabel htmlFor="ct-address" first>{chainKey === 'solana' ? 'Token mint address' : 'Contract address'}</FieldLabel>
+      <FieldLabel htmlFor="ct-address" first>{std === 'SPL' ? 'Token mint address' : 'Contract address'}</FieldLabel>
       <div style={{ position: 'relative' }}>
-        <input id="ct-address" data-testid="custom-asset-address-input" autoFocus value={address} onChange={(e) => setAddress(e.target.value.trim())} placeholder={chainKey === 'solana' ? 'Token mint address' : 'Contract address'} spellCheck={false} autoComplete="off"
+        <input id="ct-address" data-testid="custom-asset-address-input" autoFocus value={address} onChange={(e) => setAddress(e.target.value.trim())} placeholder={std === 'SPL' ? 'Token mint address' : 'Contract address'} spellCheck={false} autoComplete="off"
           style={{ ...field, fontFamily: 'monospace', paddingRight: 42, borderColor: look.state === 'error' ? T.error : T.border }} />
         {look.state === 'loading' && <span style={{ position: 'absolute', right: 14, top: 22 }}><Spinner size={18} /></span>}
       </div>

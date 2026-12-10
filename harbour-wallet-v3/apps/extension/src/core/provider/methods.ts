@@ -3,6 +3,7 @@
 import { looksLikeSolMessage } from './solanaTx';
 import { ERR, ProviderError } from './errors';
 import type { Namespace } from './protocol';
+import { solanaNetworkFromChain, type SolanaNetwork } from '../solanaNetwork';
 
 export type MethodKind =
   | 'local' | 'rpc' | 'connect' | 'permissionsRequest' | 'permissionsRevoke' | 'sign' | 'typed' | 'tx' | 'switchChain' | 'addChain' | 'watchAsset'
@@ -220,12 +221,16 @@ export function normalizeSolMessage(params: unknown): { messageB64: string; leng
   if (raw && looksLikeSolMessage(raw)) bad('This message is a Solana transaction. Harbour does not sign transactions as messages.');
   return { messageB64: o.message, length: len };
 }
-export function normalizeSolTx(params: unknown): { transactions: string[]; options?: { skipPreflight?: boolean; maxRetries?: number } } {
+/** `chain` (Wallet Standard 'solana:mainnet' | 'solana:devnet', or the CAIP-2 id) names the cluster; absent = decided by the worker from the
+ *  transaction's recent blockhash (provider/service.ts). Any other cluster (testnet, localnet) is refused rather than sent to mainnet. */
+export function normalizeSolTx(params: unknown): { transactions: string[]; options?: { skipPreflight?: boolean; maxRetries?: number }; network?: SolanaNetwork } {
   const o = params as any; if (!o || typeof o !== 'object') bad('Expected { transaction } or { transactions }.');
   const list: unknown[] = Array.isArray(o.transactions) ? o.transactions : o.transaction !== undefined ? [o.transaction] : [];
   if (!list.length || list.length > 10) bad('Between 1 and 10 transactions are required.');
   for (const t of list) if (typeof t !== 'string' || !B64_RE.test(t) || Math.floor((t.length * 3) / 4) > MAX_SOL_TX_BYTES || t.length < 8) bad('Invalid transaction encoding.');
   const options: { skipPreflight?: boolean; maxRetries?: number } = {};
   if (o.options && typeof o.options === 'object') { if (typeof o.options.skipPreflight === 'boolean') options.skipPreflight = o.options.skipPreflight; if (Number.isInteger(o.options.maxRetries) && o.options.maxRetries >= 0 && o.options.maxRetries <= 10) options.maxRetries = o.options.maxRetries; }
-  return { transactions: list as string[], options };
+  let network: SolanaNetwork | undefined;
+  if (o.chain !== undefined && o.chain !== null) { const n = solanaNetworkFromChain(o.chain); if (!n) bad('This Solana network is not available in Harbour.'); network = n!; }
+  return { transactions: list as string[], options, ...(network ? { network } : {}) };
 }

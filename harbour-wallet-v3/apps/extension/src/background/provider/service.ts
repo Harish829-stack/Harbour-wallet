@@ -12,6 +12,7 @@ import { RateLimiter } from '../../core/provider/ratelimit';
 import { b58encode, b64ToBytes, bytesToB64 } from '../../core/provider/base58';
 import { decodeCalldata, decodeString, isUnlimited, setApproveAmount, SEL } from '../../core/provider/decode';
 import { parseSolTx, signerSlot, withSignature } from '../../core/provider/solanaTx';
+import type { SolanaNetwork } from '../../core/solanaNetwork';
 import { evmRecover, sha3, type SignMode, type TypedDataLike } from '../../core/provider/evmSign';
 import { validateNetwork, normalizeUrl } from '../../core/networks';
 import { customNetworks } from '../../core/networkRegistry';
@@ -55,7 +56,7 @@ export interface SmartHost {
 }
 export interface DeliverTarget { tabId: number; frameId: number; documentId?: string }
 export interface ServiceDeps {
-  perms: PermissionStore; pending: PendingStore; signer: Signer; rpc: RpcCall; solRpc(method: string, params: unknown[]): Promise<any>;
+  perms: PermissionStore; pending: PendingStore; signer: Signer; rpc: RpcCall; solRpc(method: string, params: unknown[], network?: SolanaNetwork): Promise<any>;
   networks: { list(): EvmNetwork[]; get(chainId: number): EvmNetwork | undefined };
   /** What this build may sign (core/harbour/policy.ts). Defaults to the shipped build policy; tests pass a wider one. */
   policy?: ProviderPolicy;
@@ -291,10 +292,23 @@ export class ProviderService {
         const n = normalizeSolTx(req.params);
         if (spec.kind !== 'solSignAll' && n.transactions.length !== 1) throw new ProviderError(ERR.INVALID_PARAMS, 'Exactly one transaction is required.');
         for (const t of n.transactions) { const p = parseSolTx(b64ToBytes(t)); if (signerSlot(p, solConn.solanaAddress!) < 0) throw new ProviderError(ERR.INVALID_PARAMS, 'The connected account is not a required signer of this transaction.'); }
-        return this.queue(s, req, KIND_OF[spec.kind], n, solConn);
+        // The cluster decides where the transaction is simulated and sent: the site's `chain` (Wallet Standard), else the cluster that knows its blockhash.
+        const network = n.network ?? await this.solNetworkOf(n.transactions[0]);
+        if (this.policy.isSigningSolanaNetwork && !this.policy.isSigningSolanaNetwork(network)) throw new ProviderError(ERR.UNSUPPORTED_METHOD, `${network === 'solana-devnet' ? 'Solana Devnet' : 'Solana'} is not available in Harbour.`);
+        return this.queue(s, req, KIND_OF[spec.kind], { ...n, network }, solConn);
       }
       default: throw new ProviderError(ERR.METHOD_NOT_FOUND);
     }
+  }
+
+  /** Cluster of a Solana transaction a site did not label: mainnet when mainnet knows its recent blockhash, devnet when only devnet does
+   *  (an expired blockhash or a durable nonce stays on mainnet, the historical default; the preview then shows the failed simulation). */
+  private async solNetworkOf(txB64: string): Promise<SolanaNetwork> {
+    let bh: string; try { bh = parseSolTx(b64ToBytes(txB64)).blockhash; } catch { return 'solana'; }
+    const valid = async (n: SolanaNetwork) => { try { return (await this.d.solRpc('isBlockhashValid', [bh, { commitment: 'processed' }], n))?.value === true; } catch { return false; } };
+    if (await valid('solana')) return 'solana';
+    if (this.policy.isSigningSolanaNetwork?.('solana-devnet') !== false && await valid('solana-devnet')) return 'solana-devnet';
+    return 'solana';
   }
 
   private async local(req: PageRequest, c: Connection | undefined, chainId: number): Promise<HandleResult> {
@@ -644,7 +658,7 @@ export class ProviderService {
         const signed = raws.map((r, i) => withSignature(r, parsed[i], slots[i], sigs[i]));
         if (p.kind === 'solSignSend') {
           const opts = (p.params.options ?? {}) as { skipPreflight?: boolean; maxRetries?: number };
-          const signature = await this.d.solRpc('sendTransaction', [bytesToB64(signed[0]), { encoding: 'base64', skipPreflight: opts.skipPreflight === true, maxRetries: opts.maxRetries ?? 3, preflightCommitment: 'confirmed' }]);
+          const signature = await this.d.solRpc('sendTransaction', [bytesToB64(signed[0]), { encoding: 'base64', skipPreflight: opts.skipPreflight === true, maxRetries: opts.maxRetries ?? 3, preflightCommitment: 'confirmed' }], p.params.network === 'solana-devnet' ? 'solana-devnet' : 'solana');
           return { signature: String(signature) };
         }
         const out = signed.map((b, i) => ({ signedTransaction: bytesToB64(b), signature: b58encode(sigs[i]) }));
