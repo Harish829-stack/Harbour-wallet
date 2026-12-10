@@ -1,25 +1,185 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Harbour smart account full test dApp</title>
+<html lang="en"><head><meta charset="utf-8"><title>Harbour · Smart account test dApp</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <style>
-body{font:14px system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#222}
-h1{font-size:20px} h2{font-size:15px;margin:22px 0 6px;border-top:1px solid #ddd;padding-top:12px}
-button{padding:6px 11px;margin:3px 4px 3px 0;cursor:pointer} button:disabled{opacity:.5;cursor:wait}
-input,select{padding:5px;margin:2px 4px 2px 0;font:12px ui-monospace,monospace}
-.row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0} .note{color:#666;font-size:12px;margin:4px 0}
-.kv{display:grid;grid-template-columns:150px 1fr;gap:2px 10px;font:12px ui-monospace,monospace;background:#f6f6f6;padding:8px;border-radius:6px;word-break:break-all}
-.on{color:#0a7d2c;font-weight:600} .off{color:#666;font-weight:600} .warn{color:#b35c00;font-weight:600}
-table{border-collapse:collapse;width:100%} td{padding:2px} td input{width:100%;box-sizing:border-box}
-#out{background:#111;color:#ddd;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-all;min-height:220px;max-height:480px;overflow:auto;font:12px ui-monospace,monospace}
-#out a{color:#7cc4ff}
-.banner{background:#fff4e0;border:1px solid #f0c27a;padding:8px 10px;border-radius:6px;font-size:13px}
-</style></head><body>
-<h1>Harbour smart account full test dApp</h1>
-<div class="banner">Testnets only: every button refuses to run unless both the wallet and the RPC below are on Sepolia or Base Sepolia.
-What leaves this tab: wallet requests go to Harbour (found through EIP-6963, never another installed wallet); on-chain reads and the session key's own transactions go to the public RPC shown below;
-the free-transaction lookup goes to Blockscout. The session key lives only in this tab's memory: it is never saved, logged or shown (only its address), and a reload drops it.
-Never paste a real key anywhere on this page.</div>
+/* Harbour design tokens (same values as apps/extension/src/popup/design/system.css), light + dark */
+:root{--hb-ink:#182c30;--hb-muted:#5a6e72;--hb-brand:#145e50;--hb-brand-hover:#0e4a40;--hb-brand-soft:#e9f3ee;--hb-paper:#f6f7f3;--hb-surface:#fff;--hb-line:#dce4e1;--hb-error:#ae3442;--hb-error-soft:#fbeef0;--hb-success:#28734f;--hb-success-soft:#e6f3ec;--hb-warn:#9a5b00;--hb-warn-soft:#fdf3e1;--hb-shadow:0 8px 28px #163c3214;--hb-shadow-lg:0 18px 50px #163c3222;--hb-radius:16px;--hb-fast:140ms;--hb-enter:420ms;--ease:cubic-bezier(.2,.8,.2,1);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--hb-ink:#e6efed;--hb-muted:#9bb0ab;--hb-brand:#2f9d86;--hb-brand-hover:#3cb59c;--hb-brand-soft:#17302b;--hb-paper:#0b1113;--hb-surface:#121a1d;--hb-line:#26343a;--hb-error:#f0707d;--hb-error-soft:#35191d;--hb-success:#47b983;--hb-success-soft:#15302a;--hb-warn:#f0b35a;--hb-warn-soft:#33270f;--hb-shadow:0 8px 28px #00000066;--hb-shadow-lg:0 18px 50px #00000088}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--hb-ink);background:var(--hb-paper);-webkit-font-smoothing:antialiased;min-height:100vh;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:-30% -10% auto -10%;height:70vh;z-index:-1;background:radial-gradient(40% 60% at 20% 30%,color-mix(in srgb,var(--hb-brand) 22%,transparent),transparent 70%),radial-gradient(35% 50% at 80% 20%,color-mix(in srgb,var(--hb-brand-hover) 16%,transparent),transparent 70%);filter:blur(10px);animation:drift 18s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(3%,4%,0) scale(1.06)}}
+code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--hb-brand-soft);color:var(--hb-brand);padding:1px 6px;border-radius:6px}
+a{color:var(--hb-brand)}
+
+/* top bar */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:12px max(16px,calc(50% - 470px));background:color-mix(in srgb,var(--hb-paper) 78%,transparent);backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid color-mix(in srgb,var(--hb-line) 70%,transparent)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:16px;letter-spacing:-.01em}
+.brand svg{width:30px;height:30px;filter:drop-shadow(0 4px 10px color-mix(in srgb,var(--hb-brand) 40%,transparent))}
+.brand small{display:block;font-weight:600;font-size:11px;color:var(--hb-muted);letter-spacing:.02em}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:var(--hb-surface);border:1px solid var(--hb-line);font-size:12px;font-weight:600;color:var(--hb-muted);box-shadow:var(--hb-shadow);transition:all var(--hb-fast) var(--ease);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--hb-muted);position:relative}
+.pill.live{color:var(--hb-ink)} .pill.live .dot{background:var(--hb-success)}
+.pill.live .dot::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--hb-success);animation:ping 1.8s var(--ease) infinite}
+@keyframes ping{from{opacity:.8;transform:scale(.6)}to{opacity:0;transform:scale(1.8)}}
+
+/* layout */
+main{max-width:940px;margin:0 auto;padding:28px 16px 80px}
+.hero{text-align:center;padding:18px 0 26px}
+.hero h1{font-size:clamp(26px,4.2vw,38px);line-height:1.1;letter-spacing:-.03em;margin:0 0 10px;background:linear-gradient(100deg,var(--hb-ink) 20%,var(--hb-brand) 50%,var(--hb-ink) 80%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sheen 6s ease-in-out infinite}
+@keyframes sheen{0%,100%{background-position:100% 0}50%{background-position:0 0}}
+.hero p{margin:0 auto;max-width:600px;color:var(--hb-muted);font-size:15px}
+.steps{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin:22px 0 0;padding:0;list-style:none}
+.steps li{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;background:var(--hb-surface);border:1px solid var(--hb-line);font-size:12px;font-weight:600;color:var(--hb-muted);transition:all .35s var(--ease)}
+.steps li b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--hb-paper);font-size:11px;transition:all .35s var(--ease)}
+.steps li.done{color:var(--hb-ink);border-color:color-mix(in srgb,var(--hb-success) 45%,var(--hb-line))}
+.steps li.done b{background:var(--hb-success);color:#fff;animation:pop .45s var(--ease)}
+@keyframes pop{0%{transform:scale(.4)}70%{transform:scale(1.2)}100%{transform:scale(1)}}
+.notice{display:flex;gap:10px;align-items:flex-start;margin:0 0 18px;padding:12px 14px;border-radius:14px;background:var(--hb-warn-soft);color:var(--hb-ink);border:1px solid color-mix(in srgb,var(--hb-warn) 30%,transparent);font-size:13px}
+.notice svg{flex:none;width:18px;height:18px;color:var(--hb-warn);margin-top:1px}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.span2{grid-column:1/-1}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+.card{position:relative;background:var(--hb-surface);border:1px solid var(--hb-line);border-radius:var(--hb-radius);padding:20px;box-shadow:var(--hb-shadow);transition:transform .25s var(--ease),box-shadow .25s var(--ease),border-color .25s;opacity:0;transform:translateY(18px)}
+.card.in{opacity:1;transform:none;transition:opacity var(--hb-enter) var(--ease),transform var(--hb-enter) var(--ease),box-shadow .25s var(--ease),border-color .25s}
+.card:hover{box-shadow:var(--hb-shadow-lg);border-color:color-mix(in srgb,var(--hb-brand) 25%,var(--hb-line))}
+.card h2{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:16px;letter-spacing:-.01em}
+.card h2 .ic{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--hb-brand-soft);color:var(--hb-brand);flex:none}
+.card h2 .ic svg{width:17px;height:17px}
+.card h2 .tag{margin-left:auto;font:600 10px ui-monospace,monospace;color:var(--hb-muted);background:var(--hb-paper);border:1px solid var(--hb-line);padding:3px 7px;border-radius:999px}
+.lead{margin:0 0 14px;color:var(--hb-muted);font-size:13px}
+.note{color:var(--hb-muted);font-size:12px;margin:8px 0 0}
+
+/* controls */
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+button{position:relative;overflow:hidden;font:600 13px/1 inherit;font-family:inherit;padding:10px 14px;border-radius:12px;border:1px solid var(--hb-line);background:var(--hb-surface);color:var(--hb-ink);cursor:pointer;transition:transform var(--hb-fast) var(--ease),background var(--hb-fast),border-color var(--hb-fast),box-shadow var(--hb-fast);-webkit-tap-highlight-color:transparent}
+button:hover{border-color:var(--hb-brand);transform:translateY(-1px)}
+button:active{transform:translateY(0) scale(.97)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--hb-brand) 45%,transparent);outline-offset:2px}
+button.primary{background:linear-gradient(180deg,var(--hb-brand-hover),var(--hb-brand));background:var(--hb-brand);color:#fff;border-color:transparent;box-shadow:0 6px 18px color-mix(in srgb,var(--hb-brand) 35%,transparent)}
+button.primary:hover{background:var(--hb-brand-hover)}
+button.ghost{background:transparent}
+button.wide{flex:1;min-width:140px;padding:12px 16px}
+button:disabled{cursor:progress;opacity:.75;transform:none;padding-right:36px}
+button:disabled::after{content:"";position:absolute;right:12px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ripple{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.25;transform:scale(0);animation:ripple .6s var(--ease) forwards}
+@keyframes ripple{to{transform:scale(3);opacity:0}}
+.seg{display:inline-flex;padding:4px;border-radius:12px;background:var(--hb-paper);border:1px solid var(--hb-line);gap:4px}
+.seg button{border:0;background:transparent;padding:8px 12px;border-radius:9px;box-shadow:none}
+.seg button.active{background:var(--hb-surface);box-shadow:var(--hb-shadow);color:var(--hb-brand)}
+input{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--hb-ink);background:var(--hb-paper);border:1px solid var(--hb-line);border-radius:10px;padding:9px 10px;min-width:0;transition:border-color var(--hb-fast),box-shadow var(--hb-fast),background var(--hb-fast)}
+input:focus{outline:none;border-color:var(--hb-brand);background:var(--hb-surface);box-shadow:0 0 0 4px color-mix(in srgb,var(--hb-brand) 16%,transparent)}
+.field{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--hb-muted)}
+.inline{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--hb-muted)}
+.inline input{width:96px}
+
+/* switch (keeps the native checkbox for the logic) */
+.switch{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;font-size:13px;user-select:none}
+.switch input{position:absolute;opacity:0;width:1px;height:1px}
+.switch .track{width:40px;height:24px;border-radius:999px;background:var(--hb-line);position:relative;transition:background .25s var(--ease)}
+.switch .track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 2px 6px #0003;transition:transform .3s var(--ease)}
+.switch input:checked+.track{background:var(--hb-brand)}
+.switch input:checked+.track::after{transform:translateX(16px)}
+.switch input:focus-visible+.track{outline:3px solid color-mix(in srgb,var(--hb-brand) 45%,transparent);outline-offset:2px}
+
+/* key/value */
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:0;border:1px solid var(--hb-line);border-radius:12px;overflow:hidden;font-size:13px}
+.kv>span{padding:10px 12px;border-top:1px solid var(--hb-line)}
+.kv>span:nth-child(-n+2){border-top:0}
+.kv>span:nth-child(odd){color:var(--hb-muted);font-weight:600;background:var(--hb-paper)}
+.kv>span:nth-child(even){font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv .on,.kv .off,.kv .warn{white-space:normal!important;word-break:break-all}
+.flash{animation:flash .9s var(--ease)}
+@keyframes flash{0%{background:color-mix(in srgb,var(--hb-brand) 22%,transparent)}100%{background:transparent}}
+.on{color:var(--hb-success);font-weight:700}
+.off{color:var(--hb-muted);font-weight:700}
+.warn{color:var(--hb-warn);font-weight:700}
+
+/* smart-account status banner */
+.sa{display:flex;align-items:center;gap:14px;margin:14px 0 0;padding:14px;border-radius:14px;background:var(--hb-paper);border:1px dashed var(--hb-line);transition:all .4s var(--ease)}
+.sa .badge{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--hb-surface);border:1px solid var(--hb-line);color:var(--hb-muted);transition:all .4s var(--ease)}
+.sa .badge svg{width:22px;height:22px}
+.sa strong{display:block;font-size:14px}
+.sa span{font-size:12px;color:var(--hb-muted)}
+.sa.is-on{background:var(--hb-success-soft);border:1px solid color-mix(in srgb,var(--hb-success) 40%,transparent)}
+.sa.is-on .badge{background:var(--hb-success);color:#fff;border-color:transparent;animation:pop .5s var(--ease)}
+.sa.is-off{background:var(--hb-warn-soft);border:1px solid color-mix(in srgb,var(--hb-warn) 35%,transparent)}
+.sa.is-off .badge{color:var(--hb-warn)}
+
+/* batch rows */
+table{width:100%;border-collapse:separate;border-spacing:0 8px;margin:4px 0 0}
+thead td{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--hb-muted);padding:0 4px}
+#calls tr{animation:rowin .35s var(--ease)}
+@keyframes rowin{from{opacity:0;transform:translateX(-10px)}}
+#calls td{padding:0 4px}
+#calls td:first-child{width:30px;text-align:center;font-weight:700;color:var(--hb-muted)}
+#calls td:first-child::before{content:"";display:none}
+#calls input{width:100%}
+#calls td:last-child{width:44px}
+#calls button{padding:8px 10px;border-radius:10px;color:var(--hb-muted)}
+#calls button:hover{color:var(--hb-error);border-color:var(--hb-error)}
+
+/* session steps */
+.stepper{list-style:none;margin:6px 0 0;padding:0;counter-reset:s}
+.stepper>li{position:relative;padding:4px 0 16px 44px}
+.stepper>li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px;background:var(--hb-brand-soft);color:var(--hb-brand)}
+.stepper>li::after{content:"";position:absolute;left:14px;top:36px;bottom:2px;width:2px;background:linear-gradient(var(--hb-line),transparent)}
+.stepper>li:last-child::after{display:none}
+.stepper h3{margin:4px 0 6px;font-size:14px}
+
+/* disclosure */
+details.more{margin-top:14px;border-top:1px solid var(--hb-line);padding-top:10px}
+details.more>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--hb-muted);border-radius:8px}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .25s var(--ease)}
+details.more[open]>summary::before{transform:rotate(45deg)}
+details.more[open]>.body{animation:reveal .35s var(--ease)}
+@keyframes reveal{from{opacity:0;transform:translateY(-6px)}}
+
+/* activity log */
+.log-head{display:flex;align-items:center;gap:8px}
+.log-head h2{margin:0}
+#out{margin-top:12px;background:#0c1416;color:#d6e4e1;padding:14px;border-radius:12px;white-space:pre-wrap;word-break:break-all;min-height:180px;max-height:420px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid #1d2b2f}
+#out a{color:#7fd8c2}
+
+/* toasts */
+.toasts{position:fixed;right:18px;bottom:18px;z-index:50;display:flex;flex-direction:column;gap:10px;max-width:min(420px,calc(100vw - 36px))}
+.toast{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;background:var(--hb-surface);border:1px solid var(--hb-line);box-shadow:var(--hb-shadow-lg);font-size:13px;animation:tin .4s var(--ease);word-break:break-word}
+.toast.out{animation:tout .35s var(--ease) forwards}
+.toast i{flex:none;width:10px;height:10px;border-radius:50%;margin-top:5px;background:var(--hb-brand)}
+.toast.err i{background:var(--hb-error)} .toast.ok i{background:var(--hb-success)}
+@keyframes tin{from{opacity:0;transform:translateY(14px) scale(.96)}}
+@keyframes tout{to{opacity:0;transform:translateX(30px)}}
+footer{text-align:center;color:var(--hb-muted);font-size:12px;padding:10px 16px 40px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.card{opacity:1;transform:none}}
+</style>
+</head><body>
+<header class="topbar">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="hbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f9d86"/><stop offset="1" stop-color="#145e50"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#hbg)"/><path d="M16 7v15m-6-4a6 6 0 0 0 12 0M12.5 11h7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="16" cy="8.2" r="1.8" fill="#fff"/></svg><div>Harbour<small>Smart account test dApp</small></div></div>
+  <div class="spacer"></div>
+  <span class="pill" id="ui-net" title="Network"><span class="dot"></span><span>No network</span></span>
+  <span class="pill" id="ui-conn" title="Account"><span class="dot"></span><span>Not connected</span></span>
+</header>
+<main>
+<section class="hero">
+  <h1>Try your Harbour smart account</h1>
+  <p>Connect Harbour, make sure the smart account is on, then send a batch and try a session key. Everything runs on testnets.</p>
+  <ol class="steps" aria-label="Progress">
+    <li id="st-1"><b>1</b>Connect</li>
+    <li id="st-2"><b>2</b>Testnet</li>
+    <li id="st-3"><b>3</b>Smart account on</li>
+    <li id="st-4"><b>4</b>Batch sent</li>
+  </ol>
+</section>
+<div class="notice" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+<div><b>Sepolia and Base Sepolia only.</b> Wallet requests go only to Harbour. Reads go to the public RPC in Advanced settings. The session key lives in this tab's memory and is gone on reload. Never paste a real key on this page.</div></div>
 <script>
 // Network guard, installed before the libraries load: fetch may only reach the two RPCs typed below and the two Blockscout hosts.
 // (MetaMask's kit carries an analytics client that is off by default and never called by the functions this page uses; this makes sure.)
@@ -35,42 +195,72 @@ Never paste a real key anywhere on this page.</div>
 })();
 </script>
 <script src="dapp-full.lib.js" integrity="sha384-ucAWlcWv+KFOB5b5GrRhG9XDo8SHMU1FOzwzUY+zTOGcrFbxj+aGqTe0YmjU4y+u" crossorigin="anonymous"></script>
+<div class="grid">
+<section class="card span2" id="card-account">
+  <h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2M3 10h18"/></svg></span>Your account</h2>
+  <p class="lead">Connect Harbour and pick a test network.</p>
+  <div class="row">
+    <button id="connect" class="primary">Connect Harbour</button>
+    <div class="seg" role="group" aria-label="Network"><button id="sepolia">Sepolia</button><button id="base">Base Sepolia</button></div>
+    <button id="refresh" class="ghost" title="Reload balance and status">↻ Refresh</button>
+  </div>
+  <div class="kv"><span>Address</span><span id="v-acct">-</span><span>Network</span><span id="v-chain">-</span><span>Balance</span><span id="v-bal">-</span><span>Smart account</span><span id="v-sa">-</span></div>
+  <div class="sa" id="ui-sa"><div class="badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
+    <div><strong id="ui-sa-title">Connect to see your smart account</strong><span id="ui-sa-sub">Status appears here after you connect.</span></div></div>
+  <details class="more"><summary>Advanced settings</summary><div class="body">
+    <div class="row"><button id="caps">Check capabilities</button></div>
+    <div class="kv"><span>Capabilities</span><span id="v-caps">-</span></div>
+    <div class="row"><label class="field" style="flex:2;min-width:240px">Sepolia RPC<input id="rpc-11155111" value="https://ethereum-sepolia-rpc.publicnode.com"></label><label class="field" style="flex:1;min-width:200px">Base Sepolia RPC<input id="rpc-84532" value="https://sepolia.base.org"></label></div>
+  </div></details>
+</section>
 
-<h2>1. Account</h2>
-<div class="row"><button id="connect">Connect</button><button id="sepolia">Switch to Sepolia</button><button id="base">Switch to Base Sepolia</button><button id="refresh">Refresh</button><button id="caps">wallet_getCapabilities</button></div>
-<details class="note"><summary>Advanced: public RPCs used for reads and the session key's transactions</summary><div class="row">RPC Sepolia <input id="rpc-11155111" size="44" value="https://ethereum-sepolia-rpc.publicnode.com"> RPC Base Sepolia <input id="rpc-84532" size="30" value="https://sepolia.base.org"></div></details>
-<div class="kv"><span>Address</span><span id="v-acct">-</span><span>Network</span><span id="v-chain">-</span><span>ETH balance</span><span id="v-bal">-</span><span>Smart account</span><span id="v-sa">-</span><span>Capabilities</span><span id="v-caps">-</span></div>
+<section class="card span2" id="card-batch">
+  <h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span>Batch send<span class="tag">EIP-5792</span></h2>
+  <p class="lead">Each row is one ETH transfer. All rows go out together with one approval in Harbour.</p>
+  <table><thead><tr><td>#</td><td>To address</td><td style="width:150px">Amount (ETH)</td><td></td></tr></thead><tbody id="calls"></tbody></table>
+  <div class="row"><button id="add-row" class="ghost">+ Add transfer</button><span class="spacer"></span>
+    <label class="switch" title="If one transfer fails, none go through"><input type="checkbox" id="atomic" checked><span class="track"></span>All or nothing</label></div>
+  <div class="row"><button id="send" class="primary wide">Send batch</button><button id="watch" class="wide">Check status</button></div>
+</section>
 
-<h2>2. Batch ETH send (EIP-5792 <code>wallet_sendCalls</code>)</h2>
-<p class="note">Each row is one ETH transfer. All rows go out together in one batch, with one approval in Harbour.</p>
-<table><thead><tr><td style="width:30px">#</td><td>To address</td><td style="width:150px">Amount (ETH)</td><td style="width:40px"></td></tr></thead><tbody id="calls"></tbody></table>
-<div class="row"><button id="add-row">+ Add transaction</button></div>
-<div class="row"><label><input type="checkbox" id="atomic" checked> All or nothing</label>
-<span class="note">(if one fails, none go through. Unticked: still accepted when the smart account is on, and still runs all-or-nothing; with the smart account off you get error 5760.)</span></div>
-<div class="row"><button id="send">Send batch</button><button id="watch">Check status</button></div>
+<section class="card" id="card-free">
+  <h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zm0 0h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z"/></svg></span>Free transaction</h2>
+  <p class="lead">Harbour pays the gas for your first smart-account transaction. Check whether this address has used it.</p>
+  <div class="row"><button id="gasless" class="wide">Check free transaction</button></div>
+  <p class="note">Counts any Pimlico-sponsored operation from this address, including ones from other apps.</p>
+</section>
 
-<h2>3. Free (gasless) transaction check</h2>
-<p class="note">Harbour sponsors one smart-account operation per address (Pimlico policy). This looks up EntryPoint <code>UserOperationEvent</code> logs where this address is the sender and Pimlico's paymaster paid.
-Pimlico's verifying paymaster is shared by all Pimlico customers, so an operation sponsored by another app for this address would count too.</p>
-<div class="row"><button id="gasless">Check free transaction</button></div>
+<section class="card" id="card-checks">
+  <h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="M12 8v4m0 4h.01"/></svg></span>Safety checks</h2>
+  <p class="lead">Sends requests Harbour must refuse. No approval window should open. Each line shows PASS or FAIL.</p>
+  <div class="row"><button id="neg" class="wide">Run safety checks</button></div>
+</section>
 
-<h2>4. Session key lifecycle (ERC-7715)</h2>
-<div class="kv"><span>Session key</span><span id="v-sk">none</span><span>Key ETH balance</span><span id="v-skbal">-</span><span>Current grant</span><span id="v-grant">none</span></div>
-<div class="row"><button id="sk-new">1. Make a session key</button> fund with <input id="sk-fund" size="8" value="0.003"> ETH <button id="sk-fundbtn">2. Ask Harbour to fund it</button><button id="sk-bal">Refresh key balance</button></div>
-<div class="row">3. Grant an ETH allowance: <input id="g-amt" size="9" value="0.0001"> ETH, expires in <input id="g-mins" size="5" value="60"> minutes <button id="grant">Request permission</button></div>
-<div class="row">4. Spend as the session key: to <input id="s-to" size="44" value="0x000000000000000000000000000000000000dEaD"> amount <input id="s-amt" size="9" value="0.00002"> <button id="spend">Spend (real transaction)</button></div>
-<div class="row">5. Try to break it (simulated with eth_call, costs nothing): <button id="b-over">Over the limit</button><button id="b-expiry">After expiry</button><button id="b-calldata">Wrong calldata</button><button id="b-caller">Someone else redeems</button></div>
-<p class="note">For the expiry check, grant with a 1 minute expiry, wait until the chain's time passes it, then press "After expiry".</p>
-<p class="note">6. Revoke: a site cannot revoke a permission (by design). Revoke it in Harbour Settings, wait for the transaction to confirm, then:</p>
-<div class="row"><button id="b-revoked">Try spending again after revoking</button><button id="list">7. List granted permissions</button></div>
+<section class="card span2" id="card-session">
+  <h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2m-3 3 3 3m-6 0 2 2"/></svg></span>Session key<span class="tag">ERC-7715</span></h2>
+  <p class="lead">Give this page a limited, expiring ETH allowance and spend from it without a popup each time.</p>
+  <div class="kv" style="margin-bottom:14px"><span>Session key</span><span id="v-sk">none</span><span>Key balance</span><span id="v-skbal">-</span><span>Permission</span><span id="v-grant">none</span></div>
+  <ol class="stepper">
+    <li><h3>Create a key and fund it for gas</h3><div class="row"><button id="sk-new">Create session key</button><span class="inline"><input id="sk-fund" value="0.003" inputmode="decimal" aria-label="Funding amount in ETH">ETH</span><button id="sk-fundbtn">Fund it from Harbour</button><button id="sk-bal" class="ghost">↻</button></div></li>
+    <li><h3>Ask Harbour for an allowance</h3><div class="row"><span class="inline">Up to<input id="g-amt" value="0.0001" inputmode="decimal" aria-label="Allowance in ETH">ETH for<input id="g-mins" value="60" inputmode="numeric" aria-label="Minutes" style="width:70px">min</span><button id="grant" class="primary">Request permission</button></div></li>
+    <li><h3>Spend with the session key</h3><div class="row"><input id="s-to" value="0x000000000000000000000000000000000000dEaD" aria-label="Recipient" style="flex:1;min-width:240px"><span class="inline"><input id="s-amt" value="0.00002" inputmode="decimal" aria-label="Amount in ETH">ETH</span><button id="spend" class="primary">Spend</button></div></li>
+    <li><h3>Review</h3><div class="row"><button id="list">Show my permissions</button></div></li>
+  </ol>
+  <details class="more"><summary>Try to break it (free simulations)</summary><div class="body">
+    <div class="row"><button id="b-over">Over the limit</button><button id="b-expiry">After expiry</button><button id="b-calldata">Wrong calldata</button><button id="b-caller">Someone else redeems</button></div>
+    <p class="note">For "After expiry", grant with a 1 minute expiry and wait for it to pass. A site can't revoke a permission: revoke it in Harbour, wait for confirmation, then:</p>
+    <div class="row"><button id="b-revoked">Spend again after revoking</button></div>
+  </div></details>
+</section>
 
-<h2>5. Negative checks (no approval prompt should appear; each prints PASS or FAIL)</h2>
-<div class="row"><button id="neg">Run negative checks</button></div>
-
-<h2>Log</h2>
-<div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
-<div id="out"></div>
-
+<section class="card span2" id="card-log">
+  <div class="log-head"><h2><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m4 17 6-6-6-6M12 19h8"/></svg></span>Activity</h2><span class="spacer" style="flex:1"></span><button id="copy" class="ghost">Copy</button><button id="clear" class="ghost">Clear</button></div>
+  <div id="out"></div>
+</section>
+</div>
+</main>
+<footer>Harbour · testnets only · nothing secret ever leaves your wallet</footer>
+<div class="toasts" id="toasts" aria-live="polite"></div>
 <script>
 (() => {
 'use strict';
@@ -357,4 +547,98 @@ on('neg', async () => {
 on('copy', async () => { await navigator.clipboard.writeText(out.textContent); log('(log copied)'); });
 on('clear', async () => { out.textContent = ''; });
 })();
-</script></body></html>
+</script>
+<script>
+// Presentation layer only. It never calls the wallet with anything but a provider lookup, never reads or changes the test logic above,
+// and only watches the page (status fields and the activity log) to drive pills, progress, the smart-account banner and toasts.
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Cards slide in as they come into view.
+const cards = [...document.querySelectorAll('.card')];
+if (reduce || !('IntersectionObserver' in window)) cards.forEach((c) => c.classList.add('in'));
+else {
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.08 });
+  cards.forEach((c, i) => { c.style.transitionDelay = (Math.min(i, 4) * 70) + 'ms'; io.observe(c); setTimeout(() => { c.style.transitionDelay = ''; }, 1200); });
+}
+
+// Ripple on press.
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled || reduce) return;
+  const r = b.getBoundingClientRect(); const s = Math.max(r.width, r.height); const span = document.createElement('span');
+  span.className = 'ripple'; span.style.cssText = `width:${s}px;height:${s}px;left:${e.clientX - r.left - s / 2}px;top:${e.clientY - r.top - s / 2}px`;
+  b.append(span); setTimeout(() => span.remove(), 650);
+});
+
+// Toasts.
+const toast = (text, kind = '') => {
+  const t = document.createElement('div'); t.className = 'toast ' + kind; t.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  const i = document.createElement('i'); const m = document.createElement('div'); m.textContent = text; t.append(i, m); $('toasts').append(t);
+  while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, kind === 'err' ? 6500 : 4000);
+};
+const FRIENDLY = { 4001: 'You declined the request in Harbour.', 4100: 'Connect Harbour first.', 4200: 'Harbour does not support this right now.', 5700: 'Harbour does not support that capability.', 5710: 'Switch to Sepolia or Base Sepolia.', 5760: 'Turn on the smart account in Harbour first (Manage wallets → your wallet → Smart account).' };
+
+// Activity log → toasts and progress.
+const steps = { connect: $('st-1'), net: $('st-2'), sa: $('st-3'), batch: $('st-4') };
+const done = (k, v = true) => steps[k]?.classList.toggle('done', v);
+const INFO = [[/^✗ Refusing: this page runs on/, 'Pick Sepolia or Base Sepolia above to continue.', 'err'], [/^PASS\s+batch confirmed/, 'Batch confirmed on-chain', 'ok'], [/^\s*AVAILABLE:/, 'Your free transaction is still available', 'ok'], [/^\s*USED:/, 'This address already used its free transaction', ''],
+  [/^funding confirmed/, 'Session key funded', 'ok'], [/^→ the session key sent/, 'Session key spend sent', 'ok'], [/^(Send a batch first|Add at least one transaction|Still pending after 3 minutes|Not revoked on chain yet|Not expired yet|No active grants)/, null, ''],
+  [/^New session key/, 'Session key created (kept in this tab only)', 'ok'], [/^\(log copied\)/, 'Activity copied', 'ok']];
+new MutationObserver((muts) => {
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (n.nodeType !== 3) continue; const line = n.textContent.trim(); if (!line) continue;
+    const hit = INFO.find(([re]) => re.test(line)); if (hit) { toast(hit[1] ?? line.split('\n')[0], hit[2]); continue; }
+    const ok = /^→\s+(\w+)\s*$/m.exec(line.split('\n')[0]);
+    if (ok) {
+      const meth = ok[1];
+      if (meth === 'eth_requestAccounts') toast('Connected to Harbour', 'ok');
+      else if (meth === 'wallet_sendCalls') { toast('Batch sent. Use "Check status" to follow it.', 'ok'); done('batch'); }
+      else if (meth === 'wallet_requestExecutionPermissions') toast('Permission granted', 'ok');
+      else if (meth === 'wallet_switchEthereumChain') toast('Network switched', 'ok');
+    } else if (/^✗/.test(line)) {
+      const code = /code\s+(-?\d+)/.exec(line);
+      const msg = code && FRIENDLY[code[1]] ? FRIENDLY[code[1]] : line.replace(/^✗\s*/, '').replace(/^\S+\s*\n\s*code\s+-?\d+\s*-\s*/, '').split('\n')[0].trim();
+      toast(msg || 'Something went wrong. See Activity.', 'err');
+    } else if (/^FAIL\b/.test(line)) toast(line.split('\n')[0].replace(/\s+/g, ' '), 'err');
+    else if (/^Done\./.test(line)) { const failed = /\nFAIL/.test($('out').textContent.slice(-4000)); toast(failed ? 'Safety checks finished: some FAILED (see Activity).' : 'Safety checks finished: all passed.', failed ? 'err' : 'ok'); }
+  }
+}).observe($('out'), { childList: true });
+
+// Status fields → pills, network switcher, smart-account banner, progress.
+const short = (a) => a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-4) : a;
+const sync = () => {
+  const acct = $('v-acct').textContent.trim(), chain = $('v-chain').textContent.trim();
+  const connected = /^0x[0-9a-fA-F]{40}$/.test(acct);
+  const conn = $('ui-conn'); conn.classList.toggle('live', connected); conn.lastElementChild.textContent = connected ? short(acct) : 'Not connected';
+  const onTest = /\((11155111|84532)\)/.test(chain);
+  const net = $('ui-net'); net.classList.toggle('live', onTest); net.lastElementChild.textContent = onTest ? chain.replace(/\s*\(\d+\)/, '') : 'No network';
+  $('sepolia').classList.toggle('active', chain.includes('(11155111)')); $('base').classList.toggle('active', chain.includes('(84532)'));
+  if (connected) $('connect').textContent = 'Connected ✓';
+  done('connect', connected); done('net', onTest);
+  const sa = $('v-sa'), box = $('ui-sa'); const cls = ['on', 'off', 'warn'].find((c) => sa.classList.contains(c)) ?? ''; const on = cls === 'on';
+  box.classList.toggle('is-on', on); box.classList.toggle('is-off', cls === 'off' || cls === 'warn');
+  $('ui-sa-title').textContent = on ? 'Smart account is on' : cls === 'off' ? 'Smart account is off' : cls === 'warn' ? 'Delegated to another contract' : 'Connect to see your smart account';
+  $('ui-sa-sub').textContent = on ? 'Batches and session keys are ready to try below.' : cls === 'off' ? 'Turn it on in Harbour: Manage wallets → your wallet → Smart account, then press Refresh.' : cls === 'warn' ? 'Switch it to Harbour\'s smart account in Harbour (Manage wallets → your wallet → Smart account).' : 'Status appears here after you connect.';
+  done('sa', on);
+};
+// Content changes flash the field (a class change on the span itself only re-syncs, so the flash can never re-trigger itself).
+const flashObs = new MutationObserver((muts) => {
+  const els = new Set(muts.map((m) => (m.target.nodeType === 1 ? m.target : m.target.parentElement)).filter(Boolean));
+  if (!reduce) for (const el of els) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 950); }
+  sync();
+});
+for (const id of ['v-acct', 'v-chain', 'v-bal', 'v-sa', 'v-caps', 'v-sk', 'v-skbal', 'v-grant']) flashObs.observe($(id), { childList: true, characterData: true, subtree: true });
+new MutationObserver(sync).observe($('v-sa'), { attributes: true, attributeFilter: ['class'] });
+sync();
+
+// Tell the user early when Harbour is not installed (provider lookup only).
+let seen = false;
+window.addEventListener('eip6963:announceProvider', (e) => { if (e?.detail?.info?.rdns === 'app.harbourwallet') seen = true; });
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+setTimeout(() => { if (!seen && !window.ethereum?.isHarbour) toast('Harbour was not found in this browser. Install or unlock Harbour, then reload.', 'err'); }, 1200);
+})();
+</script>
+</body></html>
