@@ -1,0 +1,6 @@
+# Vercel serves only the dApp pages and their bundled library; spike scripts, reports and .state/ never ship.
+/*
+!dapp-full.html
+!dapp-full.lib.js
+!dapp-test.html
+!vercel.json

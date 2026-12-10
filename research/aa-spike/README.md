@@ -28,3 +28,9 @@ serve.py serves just the three page files; nothing else in this folder (e.g. .st
   transactions go to the public RPC shown on the page, the free-tx lookup to Blockscout; every other fetch is blocked.
 - `dapp-full.lib.js` is built from Harbour's own node_modules (same versions): `node build-dapp-full.mjs` (rebuild after any
   extension dependency change; it rewrites the SRI hash in dapp-full.html, so a stale or edited bundle will not load).
+
+## Hosted (Vercel)
+
+`vercel.json` + `.vercelignore` deploy this folder as a static site: `/` serves `dapp-full.html`, `/dapp-test` the quick check.
+Only the three page files ship (no spike scripts, reports or `.state/`). Vercel project root directory: `research/aa-spike`, framework "Other", no build.
+The Harbour extension links to the hosted page from Manage wallets → wallet → Smart account → "Test with dApp" (shown once it is on).

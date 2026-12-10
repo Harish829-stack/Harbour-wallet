@@ -105,7 +105,7 @@ let grant = null;
 
 const link = (label, url) => { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = label; out.append(a, document.createTextNode('\n')); out.scrollTop = out.scrollHeight; };
 const txLink = (hash, cid = chainId) => link('  ↗ ' + hash, CHAINS[cid].explorer + '/tx/' + hash);
-const eth = () => { if (!window.ethereum) throw new Error('No window.ethereum. Is Harbour installed and is this page served from http://127.0.0.1?'); return window.ethereum; };
+const eth = () => { if (!window.ethereum) throw new Error('No window.ethereum. Install Harbour, unlock it and reload this page (it must be opened over https).'); return window.ethereum; };
 const req = async (method, params) => { try { const r = await eth().request({ method, params }); log('→', method, '\n ', r); return { ok: true, r }; } catch (e) { log('✗', method, '\n  code', e.code, '-', e.message); return { ok: false, e }; } };
 
 // ---------- testnet guard + public RPC ----------
