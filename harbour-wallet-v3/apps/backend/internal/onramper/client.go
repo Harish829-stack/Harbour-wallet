@@ -110,7 +110,19 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		_ = json.Unmarshal(raw, &e)
 		return nil, &RequestError{Status: res.StatusCode, ErrorID: fmt.Sprint(e.ErrorID), Message: trim(e.Message, 200)}
 	case res.StatusCode >= 500:
-		return nil, fmt.Errorf("%w: HTTP %d", ErrUnavailable, res.StatusCode)
+		// Keep Onramper's own words (trimmed, one line) for the operator log; callers never show this to users.
+		var e struct {
+			Message any `json:"message"`
+			ErrorID any `json:"errorId"`
+		}
+		detail := ""
+		if json.Unmarshal(raw, &e) == nil && e.Message != nil {
+			detail = fmt.Sprintf(" %v %v", e.ErrorID, e.Message)
+		} else {
+			detail = " " + string(raw)
+		}
+		detail = strings.Join(strings.Fields(trim(detail, 300)), " ")
+		return nil, fmt.Errorf("%w: HTTP %d %s %s", ErrUnavailable, res.StatusCode, path, detail)
 	case res.StatusCode >= 400:
 		var e struct {
 			Message string `json:"message"`
