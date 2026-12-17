@@ -67,13 +67,13 @@ REST API versions in use: Uniswap Trading API v1, LI.FI v1, Jupiter Swap v1, Rel
 | 1 | Swap aggregators | done | SWP-01 (Med, fixed), SWP-02 (Med, decision), SWP-03 (Low, fixed), SWP-04 (Info) | see git log |
 | 2 | Smart accounts + Pimlico | done | none new; SUP-01 (deps) | — |
 | 3 | WalletConnect / Reown | done | WC-01 (Med, fixed), WC-02 (Low, approval) | see git log |
-| 4 | Earn / staking | not started | — | — |
-| 5 | Ledger | not started | — | — |
-| 6 | Perps & predictions | not started | — | — |
-| 7 | RPC layer | not started | — | — |
-| 8 | Risk & simulation | not started | — | — |
-| 9 | Name resolution | not started | — | — |
-| 10 | Onramper | not started | — | — |
+| 4 | Earn / staking | done | none new | — |
+| 5 | Ledger | done (static) | LED-01 (Med, approval), LED-02 (Low), LED-03 (Info) | — |
+| 6 | Perps & predictions | done | PM-01 (Low, decision), PM-02 (Info) | — |
+| 7 | RPC layer | done (static) | none new; Go tests unverified | — |
+| 8 | Risk & simulation | done | RISK-01 (Low) | — |
+| 9 | Name resolution | done | ENS-01 (Med, fixed), SNS-01 (Low, accepted) | see git log |
+| 10 | Onramper | done (static) | none new; Go tests unverified | — |
 | 11 | Non-EVM chains | not started | — | — |
 | 12 | Indexer | not started | — | — |
 | 13 | Prices | not started | — | — |
@@ -109,6 +109,41 @@ Verified: proposals need an https origin; blocklisted sites refused; Verify `isS
 |---|---|---|---|---|
 | WC-01 | Medium | Session **requests** ignored Verify (`isScam`) and the Harbour blocklist. Reown says Verify covers proposals and requests. The provider service's own blocklist check compared the `#walletconnect`-suffixed key, so a site blocklisted after connecting could still ask for signatures over WalletConnect. | **Fixed** in `background/walletconnect/bridge.ts` `onRequest`: refuse on `isScam`, or when the plain or suffixed origin is blocklisted. | `test/walletconnect.test.js` two "WC-01" tests (fail before, pass after); WC tests 21/21 |
 | WC-02 | Low | `@reown/walletkit` 1.6.0 → 1.7.0 and `@walletconnect/core`/`utils` 2.25.0 → 2.26.2 available (minor). | **Approval needed** (dependency upgrade). | npm registry |
+
+### Provider 4 — Earn / staking (2026-12-17)
+Verified pinned targets against independent sources: Aave V3 Pool Sepolia `0x6Ae43d…8951` and Base Sepolia `0x8bAB6d…aE27` (Coinbase CDP docs, Cobo), Lido stETH `0xae7ab9…fE84` and WithdrawalQueueERC721 `0x889edC…F9B1` (Etherscan label, docs.lido.fi). `verifyKitTx` checks target, function, token, amount, onBehalfOf/receiver = owner, approvals ≤ amount +1%. Rocket Pool deposit pool needs a 2-RPC quorum (H5). Earn QA suite passes. **No new findings.** Prior open item kept: native staking reads go to public endpoints from the extension (privacy).
+
+### Provider 5 — Ledger (2026-12-17, static only: no device here)
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| LED-01 | Medium | `@ledgerhq/hw-transport-webhid` is marked "no longer maintained" on npm (Ledger points to its Device Management Kit); `hw-app-btc` 11.6 → 13.0; `hw-app-eth` pulls `@ethersproject` → `elliptic` (GHSA-848j-6mx2-7j84). | **Approval needed** (breaking migration, signing path). |
+| LED-02 | Low | Ledger addresses are imported with `getAddress(path, false)`: never shown on the device for confirmation (open since the v2 review). | Recommend a "Verify on Ledger" action on Receive and at import. |
+| LED-03 | Info | `ledgerService.resolveTransaction(...).catch(() => null)` falls back to blind signing when clear-signing metadata cannot be fetched; the device then requires its own blind-signing setting. | Accepted (device gates it); consider telling the user. |
+| — | — | Not tested on hardware. | **Unverified** |
+
+### Provider 6 — Perps (Hyperliquid) & predictions (Polymarket) (2026-12-17)
+Both are live and sign. Verified: Hyperliquid Bridge2 `0x2Df1c5…3dF7`, Arbitrum native USDC `0xaf88d0…5831`, withdraw destination = the user's own address, builder fee capped at 0.1%, agent key encrypted with the wallet password. Polymarket pins match docs.polymarket.com (CTF Exchange V2 `0xE11118…996B`, Neg Risk Exchange `0xe2222d…0F59`, pUSD `0xC011a7…2DFB`, CollateralOnramp `0x93070a…B8ee`, CTF `0x4D97DC…6045`); geoblock respected.
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| PM-01 | Low | Neg-risk markets: Polymarket's docs say the CLOB still checks pUSD/CTF approvals for the V1 Neg Risk Adapter `0xd91E80…5296`; Harbour approves only the exchange, so neg-risk orders are likely refused (functional, no fund risk). | **Decision needed** (adds an approval in signing code). |
+| PM-02 | Info | pUSD is approved with `maxUint256` to the pinned exchange (same as Polymarket's own front end). | Accepted; consider labelling it "unlimited" on the confirm screen. |
+
+### Provider 7 — RPC layer (2026-12-17, static)
+Verified: custom RPCs probed with `eth_chainId` at add time; signing always uses the registry chain id (EIP-155); gateway cache never caches `pending` (viem fetches nonces with `pending`), receipts cached only until finality, broadcast fan-out of a signed raw tx is idempotent. QA resilience/failover suites pass. **No new findings.** Go gateway tests **unverified** in this session.
+
+### Provider 8 — Risk & simulation (2026-12-17)
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| RISK-01 | Low | GoPlus errors / kill switch return the same value as "checked, clean" (`securityClient.ts`). The UI never claims "safe", so this is a missing warning, not a false positive. | Recommend an explicit "security check unavailable" state on confirm screens. |
+
+### Provider 9 — Name resolution (2026-12-17)
+| ID | Sev | Finding | Status | Evidence |
+|---|---|---|---|---|
+| ENS-01 | Medium | ENS took the first RPC that answered (the Harbour gateway on Harbour builds), so a compromised backend could swap the recipient for a `.eth` name. | **Fixed** (`core/sendService.ts` `resolveEns`): up to 3 RPCs in parallel, any disagreement refuses, ≥2 must agree when ≥2 are configured. | `test/send.test.js` "ENS-01" (fails before, passes after); send tests 49/49 |
+| SNS-01 | Low | `.sol` names resolve through the backend only (deliberate: OBS-15, keeps the user's IP from Bonfida). | Accepted; the resolved address is shown before sending. |
+
+### Provider 10 — Onramper (2026-12-17, static)
+Verified: webhook HMAC-SHA256 over the raw body, compared in constant time; size-limited; replay cannot regress an order (`status_at` ordering + terminal states never left, `store/ramps.go`, tested); checkout signing is Ed25519 Signature V2 with timestamp + nonce. **No new findings.** Go tests **unverified** in this session.
 
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).

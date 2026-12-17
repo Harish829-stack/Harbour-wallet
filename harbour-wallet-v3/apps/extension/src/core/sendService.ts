@@ -119,20 +119,30 @@ export function nameService(input: string, chain: ChainInfo): NameService | null
 }
 const ENS_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
 type Rpc = (url: string, method: string, params: unknown[]) => Promise<any>;
-/** ENS forward resolution on Ethereum mainnet: registry.resolver(node) then resolver.addr(node). No CCIP-read / wildcard support. */
+/**
+ * ENS forward resolution on Ethereum mainnet: registry.resolver(node) then resolver.addr(node). No CCIP-read / wildcard support.
+ * Provider audit ENS-01: the answer becomes the recipient, so up to three of the given RPCs (the Harbour gateway first, then the
+ * chain's public RPCs) are asked in parallel. Any two answers that differ refuse the name; with two or more RPCs configured at
+ * least two must agree. A single configured RPC (custom setups) is used alone.
+ */
 export async function resolveEns(name: string, mainnetRpcs: string[], call: Rpc): Promise<string> {
   const node = namehash(normalize(name.trim().toLowerCase())).slice(2);
-  let last: unknown = new Error('Name could not be resolved');
-  for (const url of mainnetRpcs) {
-    try {
-      const r = await call(url, 'eth_call', [{ to: ENS_REGISTRY, data: '0x0178b8bf' + node }, 'latest']);
-      const resolver = '0x' + String(r).slice(-40); if (/^0x0{40}$/.test(resolver)) throw new Error('This name has no resolver');
-      const a = await call(url, 'eth_call', [{ to: resolver, data: '0x3b3b57de' + node }, 'latest']);
-      const addr = '0x' + String(a).slice(-40); if (!/^0x[0-9a-f]{40}$/i.test(addr) || /^0x0{40}$/.test(addr)) throw new Error('This name does not point to an address');
-      return addr;
-    } catch (e) { last = e; }
-  }
-  throw last;
+  const one = async (url: string): Promise<string> => {
+    const r = await call(url, 'eth_call', [{ to: ENS_REGISTRY, data: '0x0178b8bf' + node }, 'latest']);
+    const resolver = '0x' + String(r).slice(-40); if (/^0x0{40}$/.test(resolver)) throw new Error('This name has no resolver');
+    const a = await call(url, 'eth_call', [{ to: resolver, data: '0x3b3b57de' + node }, 'latest']);
+    const addr = '0x' + String(a).slice(-40); if (!/^0x[0-9a-f]{40}$/i.test(addr) || /^0x0{40}$/.test(addr)) throw new Error('This name does not point to an address');
+    return addr.toLowerCase();
+  };
+  const urls = [...new Set(mainnetRpcs)].slice(0, 3);
+  if (!urls.length) throw new Error('Name could not be resolved');
+  const settled = await Promise.allSettled(urls.map(one));
+  const got = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  if (new Set(got).size > 1) throw new Error('This name could not be confirmed. Check the address with the recipient.');
+  const need = urls.length >= 2 ? 2 : 1;
+  if (got.length >= need) return got[0];
+  const err = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  throw got.length ? new Error('This name could not be confirmed. Check the address with the recipient.') : (err?.reason ?? new Error('Name could not be resolved'));
 }
 /**
  * Solana .sol names. OBS-15: resolved through the Harbour gateway (/v1/gw/sns/resolve/<name>), which relays to the SNS resolver, so the
