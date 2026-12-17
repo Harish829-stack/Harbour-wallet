@@ -1,4 +1,5 @@
 import { evmTransport } from '../kit/evmTransport';
+import { fetchUsdPrices } from '../core/priceService';
 import { checkToken } from '../kit/clients/securityClient';
 // Swap execution service (background). Mirrors TW's staged swap pipeline recovered from the App
 // chunk actions: FetchSwapQuote -> (StageSwapApproval/ExecuteSwapApproval) -> StageSwapTransaction ->
@@ -74,9 +75,33 @@ async function jupiterTx(route: SwapRoute, turbo: boolean, user: string): Promis
  */
 /** Largest swap (USD, as quoted) that may go ahead when the RPC cannot simulate it. Larger swaps wait for a network that can. */
 export const UNSIMULATED_MAX_USD = 250;
-function unsimulated(route: SwapRoute): null {
-  const usd = route.fromAmountUsd;
-  if (!(typeof usd === 'number' && Number.isFinite(usd) && usd > 0 && usd <= UNSIMULATED_MAX_USD)) throw swapError('not_verified');
+/** Curated stablecoins counted at $1 when sizing an unsimulated swap. */
+const UNSIM_STABLES = new Set(['USDC', 'USDT', 'DAI', 'USDS', 'PYUSD', 'FDUSD', 'USDE']);
+/**
+ * The sale's USD value, in cents, from Harbour's own data, independent of the backend that served the quote and the RPC
+ * (provider audit SWP-01: on Harbour networks both are the backend, so its `fromAmountUsd` cannot size the "cannot simulate"
+ * exception): a curated stablecoin (bundled address + decimals) at $1, or a native coin at CoinGecko's price fetched directly.
+ * Integer math only. null = no independent value, and the caller refuses.
+ */
+export async function independentSaleUsdCents(step: SwapStep, prices: (ids: number[]) => Promise<Record<number, number>> = fetchUsdPrices): Promise<bigint | null> {
+  const a = step.from.asset; const d = domainById(step.fromDomainId); if (!d) return null;
+  let sold: bigint; try { sold = BigInt(step.from.amount); } catch { return null; }
+  if (sold <= 0n) return null;
+  if (a.address === 'native') {
+    if (d.chainId == null) return null;
+    const p = (await prices([d.chainId]).catch(() => ({} as Record<number, number>)))[d.chainId];
+    if (!(typeof p === 'number' && Number.isFinite(p) && p > 0)) return null;
+    const microUsd = BigInt(Math.round(p * 1_000_000));                     // price per whole coin, in millionths of a dollar
+    return (sold * microUsd) / 10n ** BigInt(d.nativeDecimals) / 10_000n;
+  }
+  const t = popularAssets(step.fromDomainId).find((x) => x.address !== 'native' && x.address.toLowerCase() === a.address.toLowerCase());
+  return t && UNSIM_STABLES.has(t.symbol) ? (sold * 100n) / 10n ** BigInt(t.decimals) : null;
+}
+async function unsimulated(route: SwapRoute, step: SwapStep): Promise<null> {
+  const quoted = route.fromAmountUsd; const ownCents = await independentSaleUsdCents(step);
+  // both must exist and both must be within the cap
+  if (!(typeof quoted === 'number' && Number.isFinite(quoted) && quoted > 0 && quoted <= UNSIMULATED_MAX_USD)) throw swapError('not_verified');
+  if (ownCents == null || ownCents > BigInt(UNSIMULATED_MAX_USD) * 100n) throw swapError('not_verified');
   return null;
 }
 async function guardEvmSwap(client: any, address: string, route: SwapRoute, step: SwapStep, calls: SimCall[]): Promise<SwapEffect | null> {
@@ -89,17 +114,17 @@ async function guardEvmSwap(client: any, address: string, route: SwapRoute, step
       const code = e?.code ?? e?.cause?.code; const msg = String(e?.details ?? e?.shortMessage ?? e?.message ?? '');
       // "method not found" (JSON-RPC -32601) or a message that names eth_simulateV1 as unavailable. A hostile RPC can still claim
       // this, so such swaps are limited to small amounts (UNSIMULATED_MAX_USD).
-      if (code === -32601 || /eth_simulateV1.*(not (found|supported|available|exist)|does not exist|unsupported)|method not found|the method .* does not exist/i.test(msg)) return unsimulated(route);
+      if (code === -32601 || /eth_simulateV1.*(not (found|supported|available|exist)|does not exist|unsupported)|method not found|the method .* does not exist/i.test(msg)) return unsimulated(route, step);
       if (attempt >= 1) throw swapError('not_verified');
     }
   }
   const sim = readSimulatedCalls(result, address);
-  if (!sim) return unsimulated(route);
+  if (!sim) return unsimulated(route, step);
   if (!sim.ok) throw swapError('simulation_failed');
   const check = checkSwapEffect(sim.changes, step, { maxNativeOut: calls.reduce((a, c) => a + c.value, 0n) });
   if (check.ok) return check.effect;
   // Some RPCs do not trace internal native transfers: a missing native payout is "not verified", not proof of theft.
-  if (check.reason === 'nothing_received' && step.to.asset.address === 'native') return unsimulated(route);
+  if (check.reason === 'nothing_received' && step.to.asset.address === 'native') return unsimulated(route, step);
   throw check.reason === 'below_minimum' ? swapError('price_moved') : swapError('unsafe_transaction');
 }
 /**

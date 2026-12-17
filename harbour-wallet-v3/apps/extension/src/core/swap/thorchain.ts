@@ -10,11 +10,11 @@ import { GATEWAY_URL } from '../../kit/endpoints';
 import { confirmedFloor } from './safety';
 
 type F = typeof fetch;
-export const THORNODE_URLS = [
-  ...(GATEWAY_URL ? [`${GATEWAY_URL}/thornode`] : []),
-  'https://gateway.liquify.com/chain/thorchain_api',
-  'https://thornode.ninerealms.com',
-];
+/** Public THORNodes listed by dev.thorchain.org "Connecting to THORChain" (checked 2026-12-17; Nine Realms is retiring its endpoints). */
+export const THORNODE_PUBLIC = ['https://gateway.liquify.com/chain/thorchain_api', 'https://thornode.thorchain.network'];
+/** Harbour's own gateway proxy: asked too (a disagreement still refuses), but it is the backend being cross-checked, so it never counts toward the quorum. */
+const THORNODE_GATEWAY = GATEWAY_URL ? `${GATEWAY_URL}/thornode` : '';
+export const THORNODE_URLS = [...(THORNODE_GATEWAY ? [THORNODE_GATEWAY] : []), ...THORNODE_PUBLIC];
 const THOR_CHAIN: Record<string, { chain: string; native: string }> = {
   bitcoin: { chain: 'BTC', native: 'BTC.BTC' },
   ethereum: { chain: 'ETH', native: 'ETH.ETH' },
@@ -103,14 +103,14 @@ export async function verifyThorInbound(fresh: any, step: SwapStep, f: F = fetch
   let agree = 0;
   const sources = [...new Set(THORNODE_URLS)];
   const answers = await Promise.all(sources.map(async (base) => {
-    try { const r = await f(`${base}/thorchain/inbound_addresses`, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10000) }); return r.ok ? await r.json() : null; } catch { return null; }
+    try { const r = await f(`${base}/thorchain/inbound_addresses`, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10000) }); return { base, list: r.ok ? await r.json() : null }; } catch { return { base, list: null }; }
   }));
-  for (const list of answers) {
+  for (const { base, list } of answers) {
     const e = Array.isArray(list) ? list.find((x: any) => x?.chain === chain) : null; if (!e) continue;
     if (e.halted || e.global_trading_paused || e.chain_trading_paused) throw swapError('unsafe_transaction');
     const sameVault = String(e.address ?? '').toLowerCase() === vault; const sameRouter = !router || String(e.router ?? '').toLowerCase() === router;
     if (!sameVault || !sameRouter) throw swapError('unsafe_transaction');
-    agree++;
+    if (base !== THORNODE_GATEWAY) agree++;   // provider audit SWP-03: only independent nodes count
   }
   if (agree < 2) throw swapError('unsafe_transaction');
 }

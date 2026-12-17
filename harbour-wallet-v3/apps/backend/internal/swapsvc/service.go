@@ -32,7 +32,7 @@ func DefaultHosts() Hosts {
 	return Hosts{
 		LiFi: "https://li.quest/v1", Jupiter: "https://api.jup.ag/swap/v1", Relay: "https://api.relay.link",
 		Uniswap: "https://trade-api.gateway.uniswap.org/v1",
-		Thor:    []string{"https://gateway.liquify.com/chain/thorchain_api", "https://thornode.ninerealms.com"},
+		Thor:    []string{"https://gateway.liquify.com/chain/thorchain_api", "https://thornode.thorchain.network"},
 	}
 }
 

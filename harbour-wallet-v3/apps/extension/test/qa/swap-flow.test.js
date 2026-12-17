@@ -22,13 +22,13 @@ const swapData = (receiver = ME, min = '29400000000000000') => '0x4630a0d8' + W(
 const tok = (address, symbol, decimals) => ({ address, symbol, decimals, chainId: 1, name: symbol, priceUSD: '1' });
 const lifiStep = (over = {}) => ({
   id: 'step-1', type: 'swap', tool: 'uniswap', toolDetails: { key: 'uniswap', name: 'Uniswap' },
-  action: { fromToken: tok(USDC, 'USDC', 6), toToken: tok(NATIVE, 'ETH', 18), fromAmount: '100000000', fromAddress: ME, toAddress: ME, slippage: 0.02, ...(over.action ?? {}) },
+  action: { fromToken: tok(USDC, 'USDC', 6), toToken: tok(NATIVE, 'ETH', 18), fromAmount: S.amount, fromAddress: ME, toAddress: ME, slippage: 0.02, ...(over.action ?? {}) },
   estimate: { toAmount: '30000000000000000', toAmountMin: '29400000000000000', approvalAddress: ROUTER, executionDuration: 30, feeCosts: [], gasCosts: [{ token: tok(NATIVE, 'ETH', 18), amount: '2000000000000000', amountUSD: '6' }], ...(over.estimate ?? {}) },
   transactionRequest: { from: ME, to: ROUTER, chainId: 1, data: swapData(), value: '0x0', ...(over.transactionRequest ?? {}) },
 });
 
 // ---------------------------------------------------------------- fake Harbour API + chain
-const S = { allowance: 0n, nonce: 0, raws: [], lifi: [], quoteMode: 'ok', stepOver: {}, sim: 'none', gwei: 2, usd: 100, receipts: new Map(), txs: new Map() };
+const S = { allowance: 0n, nonce: 0, raws: [], lifi: [], quoteMode: 'ok', stepOver: {}, sim: 'none', gwei: 2, usd: 100, amount: '100000000', receipts: new Map(), txs: new Map() };
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const hex = (n) => '0x' + BigInt(n).toString(16);
 function rpc(r) {
@@ -92,10 +92,10 @@ async function api(url, init) {
   return json({ error: { code: 'not_found', message: 'not found' } }, 404);
 }
 const ASSET = { usdc: { assetId: `c60_t${USDC}`, domainId: 'ethereum', address: USDC, symbol: 'USDC', name: 'USD Coin', decimals: 6 }, eth: { assetId: 'c60', domainId: 'ethereum', address: 'native', symbol: 'ETH', name: 'Ether', decimals: 18 } };
-const quote = () => send({ type: 'swapQuote', from: ASSET.usdc, to: ASSET.eth, amount: '100000000', slippage: '2' });
+const quote = () => send({ type: 'swapQuote', from: ASSET.usdc, to: ASSET.eth, amount: S.amount, slippage: '2' });
 
 before(async () => { H.reset(); F.fetchImpl = api; assert.equal((await send({ type: 'createWallet', password: PASSWORD, mnemonic: PHRASE_ABOUT, name: 'Main' })).ok, true); });
-beforeEach(() => { S.allowance = 0n; S.raws.length = 0; S.lifi.length = 0; S.quoteMode = 'ok'; S.stepOver = {}; S.sim = 'none'; S.gwei = 2; S.usd = 100; });
+beforeEach(() => { S.allowance = 0n; S.raws.length = 0; S.lifi.length = 0; S.quoteMode = 'ok'; S.stepOver = {}; S.sim = 'none'; S.gwei = 2; S.usd = 100; S.amount = '100000000'; });
 
 // The popup only ever sends a route id and the confirmation the preview issued (audit H3).
 const lifiRoute = async () => (await quote()).result.routes.find((r) => r.source === 'lifi');
@@ -221,4 +221,13 @@ test('follow-up: when the RPC cannot simulate, only small swaps go ahead (a host
   const big = await send({ type: 'swapPreview', routeId: (await lifiRoute()).id }); assert.equal(big.ok, false); assert.equal(big.code, 'not_verified');
   S.sim = 'ok';
   const sim = await send({ type: 'swapPreview', routeId: (await lifiRoute()).id }); assert.equal(sim.ok, true); assert.equal(sim.preview.verification, 'simulated');
+});
+
+test('provider audit SWP-01: the unsimulated-swap cap uses Harbour\'s own valuation, not the backend\'s fromAmountUsd', async () => {
+  // A compromised backend controls both the RPC ("eth_simulateV1 not offered") and the quote's USD figure. 10,000 USDC claimed as $100.
+  S.sim = 'none'; S.usd = 100; S.amount = '10000000000';
+  const big = await send({ type: 'swapPreview', routeId: (await lifiRoute()).id }); assert.equal(big.ok, false, JSON.stringify(big)); assert.equal(big.code, 'not_verified');
+  // a real $100 sale of a curated stablecoin is still allowed without simulation
+  S.amount = '100000000';
+  const small = await send({ type: 'swapPreview', routeId: (await lifiRoute()).id }); assert.equal(small.ok, true, JSON.stringify(small));
 });

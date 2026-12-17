@@ -98,3 +98,15 @@ test('THORChain vault/router must be confirmed by two independent nodes; Relay t
   const st2 = stepFor('relay', req(USDC, M.nativeAsset('base'), '5000000'), '2000000000000000', '1980000000000000', { approval: { tokenAddress: USDC.address, spender: '0x4444444444444444444444444444444444444444', minAmount: '5000000' } });
   assert.throws(() => M.relayTransactions(relayQ(), st2, { ourAddress: ME, chainId: 1, slippagePct: 1, targets: new Set() }), (e) => e.code === 'unsafe_transaction');
 });
+
+test('provider audit SWP-03: the THORChain vault needs two independent public THORNodes; Harbour\'s own gateway does not count', async () => {
+  const r = req(ETH, BTC, '10000000000000000'); const st = stepFor('thorchain', r, '150000', '148500');
+  const good = { chain: 'ETH', address: thorQuote.inbound_address, router: thorQuote.router };
+  assert.ok(M.THORNODE_URLS.includes('https://thornode.thorchain.network'), 'official THORNode (dev.thorchain.org) is a source');
+  assert.ok(!M.THORNODE_URLS.some((u) => u.includes('ninerealms')), 'Nine Realms endpoints are being retired');
+  const only = (pred) => async (url) => (pred(String(url)) ? { ok: true, json: async () => [good] } : { ok: false, json: async () => null });
+  // the gateway (the backend under test) and one public node agree: not enough
+  await assert.rejects(() => M.verifyThorInbound(thorQuote, st, only((u) => u.includes('liquify') || !u.includes('thorchain'))), (e) => e.code === 'unsafe_transaction');
+  // two independent public nodes agree: ok, whatever the gateway says
+  await M.verifyThorInbound(thorQuote, st, only((u) => u.includes('liquify') || u.includes('thornode.thorchain.network')));
+});
