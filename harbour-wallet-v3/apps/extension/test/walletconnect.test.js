@@ -209,3 +209,18 @@ test('PT-06 migration: sessions saved under the bare site origin (older builds) 
   assert.equal((await t.bridge.sessions()).length, 0); assert.equal(await t.perms.get(O), undefined);
   assert.deepEqual(await t.kv.get(M.SESSIONS_KEY), {});
 });
+test('provider audit WC-01: a request WalletConnect Verify flags as a scam is refused before it reaches the approval screen', async () => {
+  const t = setup(); await seedSession(t); await t.bridge.ensure();
+  t.kit.handlers.session_request({ id: 21, topic: TOPIC, verifyContext: { verified: { origin: 'https://evil.example', validation: 'INVALID', isScam: true } }, params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0x68', A.evm] } } }); await flush();
+  assert.equal(t.log.handled.length, 0, 'never routed to signing');
+  const r = t.kit.calls.at(-1); assert.equal(r[0], 'respond'); assert.equal(r[1].response.id, 21); assert.ok(r[1].response.error, 'answered with an error');
+  // an unflagged request on the same session still works
+  t.kit.handlers.session_request({ id: 22, topic: TOPIC, verifyContext: { verified: { origin: K, validation: 'VALID', isScam: false } }, params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0x68', A.evm] } } }); await flush();
+  assert.equal(t.log.handled.length, 1);
+});
+test('provider audit WC-01: a site blocklisted after it connected can no longer send requests over its session', async () => {
+  const t = setup(); await seedSession(t); await t.bridge.ensure();
+  await t.perms.addBlacklist(O);
+  t.kit.handlers.session_request({ id: 31, topic: TOPIC, params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0x68', A.evm] } } }); await flush();
+  assert.equal(t.log.handled.length, 0); assert.ok(t.kit.calls.at(-1)[1].response.error);
+});
