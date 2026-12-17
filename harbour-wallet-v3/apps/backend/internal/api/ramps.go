@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"harbour/backend/internal/onramper"
@@ -169,30 +170,49 @@ func (s *Server) handleRampsQuotes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_amount", "Enter an amount greater than 0.", false)
 		return
 	}
-	quotes, err := s.opt.Ramps.Client.Quotes(r.Context(), onramper.QuoteRequest{Type: typ, Source: src, Destination: dst, Amount: amt, Country: s.rampCountry(r), PaymentMethod: pm, WalletAddress: wallet})
+	country := s.rampCountry(r)
+	req := onramper.QuoteRequest{Type: typ, Source: src, Destination: dst, Amount: amt, Country: country, PaymentMethod: pm, WalletAddress: wallet}
+	var quotes []onramper.Quote
+	var err error
+	if pm != "" {
+		quotes, err = s.opt.Ramps.Client.Quotes(r.Context(), req)
+	} else {
+		quotes, err = s.rampQuotesAllMethods(r.Context(), req)
+	}
 	if err != nil {
 		s.rampUpstreamErr(w, r, err, "No provider can quote this pair right now.")
 		return
 	}
 	out := make([]rampQuoteView, 0, len(quotes))
-	unavailable := []string{}
+	usable, seen, declined := map[string]bool{}, map[string]bool{}, []string{}
 	for _, x := range quotes {
-		prov := strings.ToLower(x.Ramp)
+		prov, method := strings.ToLower(x.Ramp), strings.ToLower(x.PaymentMethod)
 		if !rampWordRe.MatchString(prov) {
 			continue
 		}
 		if len(x.Errors) > 0 || x.Payout <= 0 {
-			unavailable = append(unavailable, prov)
+			declined = append(declined, prov)
 			continue
 		}
+		if seen[prov+"\x00"+method] {
+			continue
+		}
+		seen[prov+"\x00"+method], usable[prov] = true, true
 		if x.PaymentMethods == nil {
 			x.PaymentMethods = []onramper.PaymentMethod{}
 		}
 		if x.Recommendations == nil {
 			x.Recommendations = []string{}
 		}
-		out = append(out, rampQuoteView{Provider: prov, PaymentMethod: strings.ToLower(x.PaymentMethod), PaymentMethods: x.PaymentMethods, Rate: x.Rate,
+		out = append(out, rampQuoteView{Provider: prov, PaymentMethod: method, PaymentMethods: x.PaymentMethods, Rate: x.Rate,
 			Payout: x.Payout, NetworkFee: x.NetworkFee, TransactionFee: x.TransactionFee, Recommendations: x.Recommendations})
+	}
+	unavailable := []string{}
+	for _, p := range declined {
+		if !usable[p] && !seen["!"+p] {
+			seen["!"+p] = true
+			unavailable = append(unavailable, p)
+		}
 	}
 	if len(out) == 0 && len(quotes) > 0 {
 		// Operator diagnostics: why every provider declined (Onramper error type/id, never shown to the user).
@@ -206,9 +226,103 @@ func (s *Server) handleRampsQuotes(w http.ResponseWriter, r *http.Request) {
 				reasons[fmt.Sprintf("%s/%v: %s", e.Type, e.ErrorID, msg)]++
 			}
 		}
-		s.opt.Log.Warn("onramper returned no usable quotes", "type", typ, "source", src, "destination", dst, "country", s.rampCountry(r), "reasons", reasons)
+		s.opt.Log.Warn("onramper returned no usable quotes", "type", typ, "source", src, "destination", dst, "country", country, "reasons", reasons)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"quotes": out, "unavailable": unavailable})
+}
+
+// Onramper prices a quote for one payment method (credit card when none is given), so a country whose providers only take
+// local rails (UPI/IMPS in India, PIX in Brazil, ...) would get no quote. rampQuotesAllMethods asks for the default quotes
+// and, in parallel, the pair's payment types; then it asks once per other payment type that fits the amount, at most
+// rampsMaxExtraMethods of them. Only the default call can fail the request: a missing payment-type list or a failed
+// extra method just means fewer options.
+const (
+	rampsMaxExtraMethods = 4
+	rampsPayTypesTTL     = 10 * time.Minute
+)
+
+func (s *Server) rampQuotesAllMethods(ctx context.Context, req onramper.QuoteRequest) ([]onramper.Quote, error) {
+	var (
+		types    []onramper.PaymentType
+		typesErr error
+		wg       sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		types, typesErr = s.rampPaymentTypes(ctx, req.Type, req.Source, req.Destination, req.Country)
+	}()
+	quotes, err := s.opt.Ramps.Client.Quotes(ctx, req)
+	wg.Wait()
+	if err != nil {
+		return nil, err
+	}
+	if typesErr != nil {
+		s.opt.Log.Warn("onramper payment types unavailable; quoting the default method only", "source", req.Source, "destination", req.Destination, "country", req.Country, "err", typesErr)
+		return quotes, nil
+	}
+	covered := map[string]bool{"": true}
+	for _, q := range quotes {
+		covered[strings.ToLower(q.PaymentMethod)] = true
+	}
+	amount, _ := strconv.ParseFloat(req.Amount, 64)
+	var extra []string
+	for _, t := range types {
+		if covered[t.ID] || !rampWordRe.MatchString(t.ID) || (t.Max > 0 && (amount < t.Min || amount > t.Max)) {
+			continue
+		}
+		covered[t.ID] = true
+		extra = append(extra, t.ID)
+		if len(extra) == rampsMaxExtraMethods {
+			break
+		}
+	}
+	if len(extra) == 0 {
+		return quotes, nil
+	}
+	results := make([][]onramper.Quote, len(extra))
+	for i, m := range extra {
+		wg.Add(1)
+		go func(i int, m string) {
+			defer wg.Done()
+			r := req
+			r.PaymentMethod = m
+			qs, err := s.opt.Ramps.Client.Quotes(ctx, r)
+			if err != nil {
+				s.opt.Log.Debug("onramper quote for payment method failed", "payment_method", m, "err", err)
+				return
+			}
+			results[i] = qs
+		}(i, m)
+	}
+	wg.Wait()
+	for _, qs := range results {
+		quotes = append(quotes, qs...)
+	}
+	return quotes, nil
+}
+
+// rampPaymentTypes is Client.PaymentTypes behind a short Redis cache (the list changes rarely; quotes are never cached).
+func (s *Server) rampPaymentTypes(ctx context.Context, typ, src, dst, country string) ([]onramper.PaymentType, error) {
+	key := "hb:ramps:pt:" + typ + ":" + src + ":" + dst + ":" + country
+	if s.opt.CacheRedis != nil {
+		if b, err := s.opt.CacheRedis.Get(ctx, key).Bytes(); err == nil && len(b) > 0 {
+			var cached []onramper.PaymentType
+			if json.Unmarshal(b, &cached) == nil {
+				return cached, nil
+			}
+		}
+	}
+	types, err := s.opt.Ramps.Client.PaymentTypes(ctx, typ, src, dst, country)
+	if err != nil {
+		return nil, err
+	}
+	if s.opt.CacheRedis != nil {
+		if b, err := json.Marshal(types); err == nil {
+			_ = s.opt.CacheRedis.Set(ctx, key, b, rampsPayTypesTTL).Err()
+		}
+	}
+	return types, nil
 }
 
 // ---------- POST /v1/ramps/checkout ----------

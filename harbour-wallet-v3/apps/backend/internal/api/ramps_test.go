@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"harbour/backend/internal/onramper"
@@ -159,5 +160,79 @@ func TestRampsReturnPageIsStatic(t *testing.T) {
 	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/ramps/return?order=<script>", nil))
 	if w.Code != 200 || strings.Contains(w.Body.String(), "<script>") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatalf("%d %s %s", w.Code, w.Header(), w.Body)
+	}
+}
+
+// India-style pair: the default (card) quote has no provider, UPI/IMPS do. The handler must ask for the pair's payment
+// types and quote each one that fits the amount, merge, dedupe, and only list a provider as unavailable when it has no
+// usable quote at all.
+func TestRampsQuotesFanOutOverPaymentMethods(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[string]int{}
+	s, _ := rampsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		pm := r.URL.Query().Get("paymentMethod")
+		mu.Lock()
+		asked[r.URL.Path+"|"+pm]++
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/supported/payment-types/inr":
+			if r.URL.Query().Get("destination") != "eth" || r.URL.Query().Get("country") != "in" {
+				w.WriteHeader(400)
+				return
+			}
+			w.Write([]byte(`{"message":[{"paymentTypeId":"creditcard"},{"paymentTypeId":"upi","details":{"limits":{"aggregatedLimit":{"min":100,"max":100000}}}},
+				{"paymentTypeId":"imps"},{"paymentTypeId":"bigonly","details":{"limits":{"aggregatedLimit":{"min":50000,"max":900000}}}},{"paymentTypeId":"bad id!"}]}`))
+		case r.URL.Path == "/quotes/inr/eth" && pm == "":
+			w.Write([]byte(`[{"ramp":"moonpay","paymentMethod":"creditcard","errors":[{"type":"NoSupportedPaymentFound"}]},{"ramp":"onrampmoney","paymentMethod":"creditcard","errors":[{"type":"QuoteParameterMismatch"}]}]`))
+		case r.URL.Path == "/quotes/inr/eth" && pm == "upi":
+			w.Write([]byte(`[{"ramp":"onrampmoney","paymentMethod":"upi","payout":0.03,"availablePaymentMethods":[{"paymentTypeId":"upi","name":"UPI"}]},{"ramp":"onrampmoney","paymentMethod":"upi","payout":0.03}]`))
+		case r.URL.Path == "/quotes/inr/eth" && pm == "imps":
+			w.WriteHeader(500)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	s.opt.Ramps.TestCountry = "in"
+	w := httptest.NewRecorder()
+	s.handleRampsQuotes(w, httptest.NewRequest("GET", "/v1/ramps/quotes?type=buy&source=INR&destination=eth&amount=5000", nil))
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var resp struct {
+		Quotes      []rampQuoteView `json:"quotes"`
+		Unavailable []string        `json:"unavailable"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Quotes) != 1 || resp.Quotes[0].Provider != "onrampmoney" || resp.Quotes[0].PaymentMethod != "upi" || len(resp.Unavailable) != 1 || resp.Unavailable[0] != "moonpay" {
+		t.Fatalf("%+v", resp)
+	}
+	if asked["/quotes/inr/eth|upi"] != 1 || asked["/quotes/inr/eth|imps"] != 1 || asked["/quotes/inr/eth|creditcard"] != 0 || asked["/quotes/inr/eth|bigonly"] != 0 {
+		t.Fatalf("fan-out: %v", asked)
+	}
+
+	// An explicit payment_method asks Onramper once and skips the payment-type lookup.
+	asked = map[string]int{}
+	w = httptest.NewRecorder()
+	s.handleRampsQuotes(w, httptest.NewRequest("GET", "/v1/ramps/quotes?source=inr&destination=eth&amount=5000&payment_method=upi", nil))
+	if w.Code != 200 || len(asked) != 1 || asked["/quotes/inr/eth|upi"] != 1 {
+		t.Fatalf("%d %v", w.Code, asked)
+	}
+}
+
+// If the payment-type list fails, the default quotes are still returned.
+func TestRampsQuotesPaymentTypesFailureFallsBack(t *testing.T) {
+	s, _ := rampsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/supported/payment-types/") {
+			w.WriteHeader(500)
+			return
+		}
+		w.Write([]byte(`[{"ramp":"banxa","paymentMethod":"creditcard","payout":0.05}]`))
+	})
+	w := httptest.NewRecorder()
+	s.handleRampsQuotes(w, httptest.NewRequest("GET", "/v1/ramps/quotes?source=eur&destination=eth&amount=100", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"provider":"banxa"`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

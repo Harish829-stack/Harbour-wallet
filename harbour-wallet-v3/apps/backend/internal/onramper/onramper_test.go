@@ -203,3 +203,30 @@ func TestClientAgainstFakeServer(t *testing.T) {
 		t.Fatal("intent without signer must fail")
 	}
 }
+
+func TestPaymentTypesBothShapes(t *testing.T) {
+	var gotPath, gotQuery string
+	body := `{"message":[{"paymentTypeId":"UPI","name":"UPI","details":{"currencyStatus":"SourceAndDestSupported","limits":{"onrampmoney":{"min":100,"max":200000},"aggregatedLimit":{"min":100,"max":200000}}}},
+		{"paymentTypeId":"imps","name":"IMPS"},{"paymentTypeId":"upi","name":"dup"},{"name":"no id"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, APIKey: "pk_test_abc"}
+	pts, err := c.PaymentTypes(context.Background(), "buy", "INR", "ETH", "in")
+	if err != nil || len(pts) != 2 || pts[0].ID != "upi" || pts[0].Min != 100 || pts[0].Max != 200000 || pts[1].ID != "imps" || pts[1].Max != 0 {
+		t.Fatalf("%v %+v", err, pts)
+	}
+	if gotPath != "/supported/payment-types/inr" || !strings.Contains(gotQuery, "destination=eth") || !strings.Contains(gotQuery, "country=in") || !strings.Contains(gotQuery, "type=buy") {
+		t.Fatalf("%s ? %s", gotPath, gotQuery)
+	}
+	body = `{"message":{"creditcard":{"paymentTypeId":"creditcard","name":"Credit Card"}}}`
+	if pts, err := c.PaymentTypes(context.Background(), "buy", "eur", "eth", ""); err != nil || len(pts) != 1 || pts[0].ID != "creditcard" || strings.Contains(gotQuery, "country=") {
+		t.Fatalf("object shape: %v %+v %s", err, pts, gotQuery)
+	}
+	body = `[]`
+	if _, err := c.PaymentTypes(context.Background(), "buy", "eur", "eth", ""); err == nil {
+		t.Fatal("want error for an unexpected shape")
+	}
+}

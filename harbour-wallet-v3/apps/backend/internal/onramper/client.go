@@ -276,6 +276,76 @@ func (c *Client) Quotes(ctx context.Context, r QuoteRequest) ([]Quote, error) {
 	return out, nil
 }
 
+// ---------- payment types ----------
+
+// PaymentType is a payment method Onramper offers for a currency pair in a country.
+type PaymentType struct {
+	ID   string `json:"paymentTypeId"`
+	Name string `json:"name"`
+	// Min and Max are the aggregated limits across providers in the source currency (0 when Onramper gives none).
+	Min, Max float64
+}
+
+// PaymentTypes lists the payment methods for a pair (GET /supported/payment-types/{source}). For "buy" Source is the fiat
+// and Destination the crypto id; for "sell" the reverse. Onramper caches this list, so a method here may still return no
+// quote; callers must confirm with Quotes. Country "" lets Onramper use the caller IP, so callers should pass one.
+func (c *Client) PaymentTypes(ctx context.Context, typ, source, destination, country string) ([]PaymentType, error) {
+	q := url.Values{"type": {typ}, "destination": {strings.ToLower(destination)}}
+	if country != "" {
+		q.Set("country", country)
+	}
+	raw, err := c.do(ctx, http.MethodGet, "/supported/payment-types/"+url.PathEscape(strings.ToLower(source)), q, nil, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	type limit struct {
+		Min float64 `json:"min"`
+		Max float64 `json:"max"`
+	}
+	type item struct {
+		ID      string `json:"paymentTypeId"`
+		Name    string `json:"name"`
+		Details struct {
+			Limits map[string]json.RawMessage `json:"limits"`
+		} `json:"details"`
+	}
+	var r struct {
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || len(r.Message) == 0 {
+		return nil, fmt.Errorf("%w: bad payment types response", ErrUnavailable)
+	}
+	var items []item
+	if json.Unmarshal(r.Message, &items) != nil {
+		// The pair-less endpoint answers an object keyed by payment type id; accept that shape too.
+		var byID map[string]item
+		if err := json.Unmarshal(r.Message, &byID); err != nil {
+			return nil, fmt.Errorf("%w: bad payment types response", ErrUnavailable)
+		}
+		for _, it := range byID {
+			items = append(items, it)
+		}
+	}
+	out := make([]PaymentType, 0, len(items))
+	seen := map[string]bool{}
+	for _, it := range items {
+		id := strings.ToLower(strings.TrimSpace(it.ID))
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		pt := PaymentType{ID: id, Name: trim(it.Name, 60)}
+		if b, ok := it.Details.Limits["aggregatedLimit"]; ok {
+			var l limit
+			if json.Unmarshal(b, &l) == nil {
+				pt.Min, pt.Max = l.Min, l.Max
+			}
+		}
+		out = append(out, pt)
+	}
+	return out, nil
+}
+
 // ---------- checkout intent (V2, signed) ----------
 
 // IntentRequest starts a checkout session with the chosen provider.
