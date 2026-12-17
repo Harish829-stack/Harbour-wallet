@@ -3,7 +3,7 @@
 - Branch: `audit/provider-audit` (from `feat/onramper` @ eeb884a)
 - Scope: `harbour-wallet-v3/apps/extension` + `harbour-wallet-v3/apps/backend`
 - Started: 2026-12-17
-- Status: **Phase 2 — running all providers in sequence (user approved 2026-12-17)**
+- Status: **Phase 2 complete (2026-12-17) — waiting for the user's decisions below**
 - Rules: testnets/sandboxes/forks/mocks only; no real keys; ask before touching key-management/signing code or making breaking upgrades; nothing marked passed without evidence.
 
 ## Phase 1 — Provider inventory, ranked by risk
@@ -74,11 +74,11 @@ REST API versions in use: Uniswap Trading API v1, LI.FI v1, Jupiter Swap v1, Rel
 | 8 | Risk & simulation | done | RISK-01 (Low) | — |
 | 9 | Name resolution | done | ENS-01 (Med, fixed), SNS-01 (Low, accepted) | see git log |
 | 10 | Onramper | done (static) | none new; Go tests unverified | — |
-| 11 | Non-EVM chains | not started | — | — |
-| 12 | Indexer | not started | — | — |
-| 13 | Prices | not started | — | — |
-| 14 | Notifications | not started | — | — |
-| 15 | Static assets | not started | — | — |
+| 11 | Non-EVM chains | done (static) | UTXO-01 (Med, decision) | — |
+| 12 | Indexer | done (static) | none new | — |
+| 13 | Prices | done | none new | — |
+| 14 | Notifications | done | none new | — |
+| 15 | Static assets | done | none new | — |
 
 ## Findings
 
@@ -145,9 +145,25 @@ Verified: custom RPCs probed with `eth_chainId` at add time; signing always uses
 ### Provider 10 — Onramper (2026-12-17, static)
 Verified: webhook HMAC-SHA256 over the raw body, compared in constant time; size-limited; replay cannot regress an order (`status_at` ordering + terminal states never left, `store/ramps.go`, tested); checkout signing is Ed25519 Signature V2 with timestamp + nonce. **No new findings.** Go tests **unverified** in this session.
 
+### Providers 11–15 (2026-12-17)
+- **11 Non-EVM chains.** Transactions are built locally (wallet-core and the per-chain SDKs); providers supply only fees, nonces and UTXOs. UTXO sends use SegWit (BIP143 commits to input amounts, so a lying indexer cannot misstate input values without invalidating the tx). Staking validator lists come from `trustwallet/assets` pinned to a commit hash.
+  | UTXO-01 | Medium | Fee rates for UTXO chains come straight from the indexer (blockbook / mempool) with **no upper bound**, unlike EVM (per-chain max fee, M8). A compromised indexer could push an absurd sat/vB; the user still sees the fee before confirming. Bitcoin is not an active network today. | **Decision needed**: per-chain cap (suggest BTC 1,000 sat/vB, LTC 1,000, DOGE per its koinu/vB scale) + refuse fee > sent amount unless "max". |
+- **12 Indexer (Alchemy).** Webhooks verify `X-Alchemy-Signature` = HMAC-SHA256 hex in constant time (matches Alchemy's scheme). Local address-poisoning checks (SIG-13) already in place. No new findings.
+- **13 Prices.** Display only; Redis TTL 15 min, so stale prices disappear; liquidity floor. Native prices used by SWP-01 come from CoinGecko directly. No new findings.
+- **14 Notifications.** Push symbols sanitized and tagged "(unverified token)" (INF-06). No new findings.
+- **15 Static assets.** Popup sends `no-referrer`; provider logo URLs are never rendered (bundled logos only). No new findings.
+
+## Summary (2026-12-17)
+- **Fixed with failing-first tests (4):** SWP-01 (Med), WC-01 (Med), ENS-01 (Med), SWP-03 (Low).
+- **Waiting for your decision (6):** SWP-02 remove/keep unlimited swap approvals; SUP-01 viem 2.31.4 → 2.58.14; WC-02 WalletKit/WalletConnect minor bump; LED-01 Ledger transport migration; PM-01 Neg Risk Adapter approval; UTXO-01 fee-rate caps.
+- **Recommended, low:** LED-02 verify-on-device, RISK-01 "check unavailable" state, PM-02 label unlimited pUSD approval, SNS-01 accepted.
+- **Unverified in this session:** backend Go tests (no Go module proxy here: run `make test` in `apps/backend`), Ledger on hardware, live testnet runs.
+- **Test evidence:** fresh Linux `npm ci` copy: unit 763/765, QA 315/319. Every failure is a fixture-path artifact of running outside the repo (`research/`, `qa/FEATURE_INVENTORY.md`), and all were present before any change.
+- Commits: `eb77457` (P1), `4d64a19` (P2/P3), `fe1ce8f` (P4–P10), this one (P11–P15 + summary).
+
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).
 - 2026-12-17: plan file kept at repo-root `docs/provider-audit/PLAN.md` as the command specifies (other project docs live in `documentation/`).
 
 ## Next step
-Wait for approval of the ranking, then start Provider 1 (swap aggregators).
+User decides SWP-02, SUP-01, WC-02, LED-01, PM-01, UTXO-01; then run backend `make test` and a testnet smoke run (swap, WC sign, ENS send).
