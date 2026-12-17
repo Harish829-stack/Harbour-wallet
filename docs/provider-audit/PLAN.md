@@ -65,8 +65,8 @@ REST API versions in use: Uniswap Trading API v1, LI.FI v1, Jupiter Swap v1, Rel
 | # | Provider | Status | Findings | Commit |
 |---|---|---|---|---|
 | 1 | Swap aggregators | done | SWP-01 (Med, fixed), SWP-02 (Med, decision), SWP-03 (Low, fixed), SWP-04 (Info) | see git log |
-| 2 | Smart accounts + Pimlico | not started | — | — |
-| 3 | WalletConnect / Reown | not started | — | — |
+| 2 | Smart accounts + Pimlico | done | none new; SUP-01 (deps) | — |
+| 3 | WalletConnect / Reown | done | WC-01 (Med, fixed), WC-02 (Low, approval) | see git log |
 | 4 | Earn / staking | not started | — | — |
 | 5 | Ledger | not started | — | — |
 | 6 | Perps & predictions | not started | — | — |
@@ -93,6 +93,22 @@ Re-verified the 2026-11-26 audit fixes (H1–H5, M1–M9) are still in code: LI.
 | SWP-04 | Info | Jupiter: `api.jup.ag/swap/v1` with `x-api-key` matches current docs; `lite-api` retirement postponed. Liquify asks clients to send `x-client-id` for higher limits. | No change. | dev.jup.ag/portal/migrate-from-lite-api; dev.thorchain.org connecting page |
 
 Tests (Linux copy, fresh `npm ci`): unit 760/762 and QA 315/319. All 6 failures are fixture-path issues from running outside the repo (`research/`, `qa/FEATURE_INVENTORY.md`) and were present before the change.
+
+### Provider 2 — Smart accounts: MetaMask kit + Pimlico (2026-12-17)
+Verified: delegate `0x63c0c19a…e32b` = MetaMask EIP7702StatelessDeleGator (GoPlus/Etherscan reference); EntryPoint v0.7 pinned; authorizations bound to the exact chain id (never 0) and the pinned target; no dApp-facing method can request a 7702 authorization (industry guidance: GoPlus, MetaMask); `wallet_sendCalls` cannot call DelegationManager/enforcers; paymaster allowlisted; gas/fee caps; callData never taken from provider replies. Kit 2.0.0 / delegation-core 3.0.0 / delegation-abis 2.0.0 = latest on npm. 71/71 smart-account tests pass (tampered paymaster, gas over caps, foreign delegate, chain-0 auth, replaced callData, fake receipts). **No findings; no code change.**
+
+### Supply chain (npm audit, all extension providers)
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| SUP-01 | Medium | 27 advisories (5 high, 0 critical), all DoS or low-severity: `viem` 2.31.4 (`ws` GHSA-37g9-w4hg-h9qr, `abitype`/`zod`) fixed in viem 2.58.14; Ledger `hw-app-eth` → `@ethersproject` → `elliptic` (GHSA-848j-6mx2-7j84); `@metamask/utils` → `uuid` (GHSA-w5hq-g745-h8pq); `semver` ReDoS via Ledger. `zod`/`picomatch` already in `audit-exceptions.json`. | **Approval needed**: viem 2.31.4 → 2.58.14 (minor, but viem does all EVM signing); Ledger items handled under provider 5. |
+
+### Provider 3 — WalletConnect / Reown WalletKit (2026-12-17)
+Verified: proposals need an https origin; blocklisted sites refused; Verify `isScam` refused; `INVALID`/`UNKNOWN` shown as dangerous with a warning; `session_authenticate` refused; every request is bound to the session's approved chains and methods (CAIP-27, SIG-11) and to a live connection; key material lives in extension-origin IndexedDB.
+
+| ID | Sev | Finding | Status | Evidence |
+|---|---|---|---|---|
+| WC-01 | Medium | Session **requests** ignored Verify (`isScam`) and the Harbour blocklist. Reown says Verify covers proposals and requests. The provider service's own blocklist check compared the `#walletconnect`-suffixed key, so a site blocklisted after connecting could still ask for signatures over WalletConnect. | **Fixed** in `background/walletconnect/bridge.ts` `onRequest`: refuse on `isScam`, or when the plain or suffixed origin is blocklisted. | `test/walletconnect.test.js` two "WC-01" tests (fail before, pass after); WC tests 21/21 |
+| WC-02 | Low | `@reown/walletkit` 1.6.0 → 1.7.0 and `@walletconnect/core`/`utils` 2.25.0 → 2.26.2 available (minor). | **Approval needed** (dependency upgrade). | npm registry |
 
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).

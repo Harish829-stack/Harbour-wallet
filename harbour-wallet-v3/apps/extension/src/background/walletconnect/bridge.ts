@@ -159,6 +159,11 @@ export class WalletConnectBridge {
     const topic = String(e?.topic ?? ''); const id = Number(e?.id); if (!topic || !Number.isInteger(id)) return;
     const fail = (code: number, message: string) => this.respond(topic, id, { error: { code, message } });
     const rec = (await this.sessions()).find((s) => s.topic === topic); if (!rec) return fail(ERR.UNAUTHORIZED, 'This session is no longer connected in Harbour.');
+    // Provider audit WC-01: Verify also covers session requests (docs.reown.com/walletkit/web/verify), and a site can be flagged or
+    // blocklisted after it connected. Either refuses the request before it reaches the approval screen.
+    if (verifyOf(e)?.isScam) return fail(WC_ERR.USER_REJECTED, 'This site was flagged as malicious.');
+    const plain = isWcKey(rec.origin) ? rec.origin.slice(0, rec.origin.length - wcKey('').length) : rec.origin;
+    if ((await this.d.perms.isBlacklisted(plain)) || (await this.d.perms.isBlacklisted(rec.origin))) return fail(WC_ERR.USER_REJECTED, 'This site is blocked in Harbour.');
     const mapped = mapRequest({ chainId: String(e?.params?.chainId ?? ''), request: e?.params?.request ?? { method: '' } }, rec.chains, rec.methods);
     if (!mapped.ok) return fail(mapped.code, mapped.message);
     const conn = await this.d.perms.get(rec.origin); if (!conn || !conn.namespaces.includes(mapped.ns)) return fail(ERR.UNAUTHORIZED, 'The connection was removed in Harbour.');
