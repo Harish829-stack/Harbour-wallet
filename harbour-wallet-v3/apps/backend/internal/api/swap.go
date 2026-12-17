@@ -27,7 +27,7 @@ const (
 func newSwapService(keys GatewayKeys, hosts GatewayHosts, now func() time.Time, log *slog.Logger) *swapsvc.Service {
 	thor := []string{hosts.Thor}
 	if hosts.Thor == DefaultGatewayHosts().Thor {
-		thor = append(thor, "https://thornode.ninerealms.com") // second public THORNode, used when the first is down
+		thor = append(thor, "https://thornode.thorchain.network") // second public THORNode (dev.thorchain.org; Nine Realms is retiring its endpoints)
 	}
 	return swapsvc.New(swapsvc.Config{
 		Keys:     swapsvc.Keys{LiFi: keys.LiFi, Jupiter: keys.Jupiter, Relay: keys.Relay, Uniswap: keys.Uniswap},
