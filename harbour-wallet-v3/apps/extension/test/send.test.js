@@ -388,3 +388,15 @@ test('sent-transaction records: upsert replaces by id, newest first, capped, and
   assert.deepEqual(l.map((x) => x.id).sort(), ['a', 'b']); assert.equal(l.find((x) => x.id === 'a').state, 'confirmed');
   assert.deepEqual(S.readSent('junk'), []); assert.deepEqual(S.readSent([null, 5, { id: 1 }]), []);
 });
+test('provider audit ENS-01: an ENS name resolves only when independent RPCs agree; one lying RPC (e.g. the backend) cannot swap the recipient', async () => {
+  const resolverAddr = '0x4976fb03c32e5b8cfe2b6ccb31c09ba78ebaba41'; const target = RECIP.toLowerCase(); const evil = '0x000000000000000000000000000000000000bad1';
+  const answer = (who) => async (url, method, [tx]) => (tx.data.startsWith('0x0178b8bf') ? '0x' + resolverAddr.slice(2).padStart(64, '0') : '0x' + who(url).slice(2).padStart(64, '0'));
+  const urls = ['https://gw.invalid', 'https://a.invalid', 'https://b.invalid'];
+  // the first RPC lies: refused (sources disagree), never the attacker's address
+  await assert.rejects(S.resolveEns('vitalik.eth', urls, answer((u) => (u.includes('gw') ? evil : target))), /could not be confirmed/);
+  // all agree: resolved
+  assert.equal((await S.resolveEns('vitalik.eth', urls, answer(() => target))).toLowerCase(), target);
+  // one source down, two agree: resolved
+  const down = async (url, m, p) => { if (url.includes('b.invalid')) throw new Error('down'); return answer(() => target)(url, m, p); };
+  assert.equal((await S.resolveEns('vitalik.eth', urls, down)).toLowerCase(), target);
+});
