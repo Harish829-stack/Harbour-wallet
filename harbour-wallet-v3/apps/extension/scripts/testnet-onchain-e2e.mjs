@@ -3,7 +3,7 @@
 // (scripts/p5-e2e.mjs) and a live WalletConnect session (Reown relay + Verify). Refuses anything that is not Sepolia, Base Sepolia
 // or Solana Devnet. Never prints a key or a secret.
 //
-//   AUDIT_ENV_FILE=<file with AUDIT_MNEMONIC=...>  [UNISWAP_API_KEY=...] [WC_PROJECT_ID=...] [OUT=<dir>] [SKIP=wc,aa,...] \
+//   AUDIT_ENV_FILE=<file with AUDIT_MNEMONIC=...>  [UNISWAP_API_KEY=...] [WC_PROJECT_ID=...] [PIMLICO_API_KEY=... PIMLICO_SPONSORSHIP_POLICY_ID=...] [OUT=<dir>] [SKIP=wc,aa,...] \
 //     node scripts/testnet-onchain-e2e.mjs
 //
 // Harbour-served networks are reached through public RPCs here (the service worker's device-signed fetch hook is not present in
@@ -35,8 +35,9 @@ const out = await build({
   stdin: { contents: `export * from './core/chains/send/index'; export { chainByEvmId, TESTNET_CHAINS } from './core/chains/index'; export { SOLANA_DEVNET } from './core/chains/testnets';
 export { prepareEvm, signEvmTx, broadcastEvm } from './core/chains/send/evm';
 export { prepareSwap, setUniswapBackend, prepareWrap } from './integrations/testnet-defi/uniswap'; export { prepareEarn, listEarnAssets, reserve } from './integrations/testnet-defi/aave';
-export { SEPOLIA } from './integrations/testnet-defi/config';`, resolveDir: join(root, 'src'), loader: 'ts' },
-  bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent', external: ['@trustwallet/wallet-core'], define: { 'import.meta.env': '{}' },
+export { SEPOLIA } from './integrations/testnet-defi/config';
+export { sendOperation } from './core/smartAccount/send'; export { signUserOp } from './core/smartAccount/kit'; export { ENTRYPOINT_V07 } from './core/smartAccount/constants'; export { evmAccountFromBytes } from './core/provider/evmAccount';`, resolveDir: join(root, 'src'), loader: 'ts' },
+  bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent', external: ['@trustwallet/wallet-core'], define: { 'import.meta.env': '{}' }, banner: { js: `import { createRequire as __cr } from 'node:module'; const require = __cr(${JSON.stringify(import.meta.url)});` },
 });
 const file = join(root, 'node_modules/.cache/harbour-onchain-e2e/bundle.mjs'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, out.outputFiles[0].text);
 const S = await import(pathToFileURL(file).href);
@@ -177,6 +178,34 @@ if (!SKIP.has('aa')) {
   for (const l of lines) console.log('      ' + l.slice(0, 200));
   check('smart account: p5-e2e on Base Sepolia (7702 upgrade, scoped permissions, revoke)', r.status === 0, `${lines.filter((l) => l.startsWith('PASS')).length} sub-checks passed`);
 }
+
+// ---------- 5. Pimlico bundler + paymaster: one sponsored and one user-paid operation through sendOperation (all guard checks) ----------
+// Same request the gateway forwards (apps/backend/internal/api/gateway.go): Pimlico v2 RPC, sponsorship policy pinned as the context.
+// Needs the account to run the pinned delegate on Base Sepolia (step 3 leaves it enabled).
+if (!SKIP.has('pm') && process.env.PIMLICO_API_KEY) await step('pimlico', async () => {
+  const chainId = 84532; const pub = pubs[BSEP.id]; const policy = process.env.PIMLICO_SPONSORSHIP_POLICY_ID ?? '';
+  let id = 0;
+  const bundler = async (method, params) => {
+    if (method === 'pm_sponsorUserOperation' && policy) params = [params[0], params[1], { sponsorshipPolicyId: policy }];
+    const r = await realFetch(`https://api.pimlico.io/v2/${chainId}/rpc?apikey=${encodeURIComponent(process.env.PIMLICO_API_KEY)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
+    const j = await r.json();
+    if (j?.error) { const msg = String(j.error.message ?? 'bundler error').slice(0, 160); if (method === 'pm_sponsorUserOperation') sponsorError = msg; throw new Error(msg); }
+    return j.result;
+  };
+  let sponsorError = '';
+  const epAbi = [{ type: 'function', name: 'getNonce', stateMutability: 'view', inputs: [{ name: 'sender', type: 'address' }, { name: 'key', type: 'uint192' }], outputs: [{ type: 'uint256' }] }];
+  const deps = { chainId, account: getAddress(evm.address), getCode: () => pub.getCode({ address: evm.address }),
+    readNonce: () => pub.readContract({ address: S.ENTRYPOINT_V07, abi: epAbi, functionName: 'getNonce', args: [evm.address, 0n] }), bundler,
+    signUserOp: (op) => S.signUserOp(op, chainId, S.evmAccountFromBytes(evm.key)), getTxReceipt: (h) => pub.getTransactionReceipt({ hash: h }) };
+  const calls = [{ to: '0x000000000000000000000000000000000000dEaD', value: '0x1', data: '0x' }];
+  const before = await pub.getBalance({ address: evm.address });
+  const a = await S.sendOperation(deps, { calls, sponsor: true }, 180_000); txs['pimlico sponsored'] = a.txHash;
+  const mid = await pub.getBalance({ address: evm.address });
+  check('pimlico: sponsored operation included (paymaster paid the gas)', a.sponsored && before - mid === 1n, `${a.txHash}; sponsored=${a.sponsored}; account paid ${before - mid} wei${sponsorError ? '; Pimlico refused sponsorship: ' + sponsorError : ''}`);
+  const b = await S.sendOperation(deps, { calls, sponsor: false }, 180_000); txs['pimlico user-paid'] = b.txHash;
+  const after = await pub.getBalance({ address: evm.address });
+  check('pimlico: user-paid operation included (fee within the signed cap)', !b.sponsored && mid - after > 1n && mid - after - 1n <= b.maxFeeWei, `${b.txHash}; fee ${mid - after - 1n} wei, cap ${b.maxFeeWei}`);
+});
 
 // ---------- 4. WalletConnect: real Reown relay session, Verify context, personal_sign ----------
 if (!SKIP.has('wc') && process.env.WC_PROJECT_ID) await step('walletconnect', async () => {
