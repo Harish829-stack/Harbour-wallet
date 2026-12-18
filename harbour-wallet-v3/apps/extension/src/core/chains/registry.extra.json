@@ -216,14 +216,13 @@
   "wcId": "litecoin",
   "ct": "litecoin",
   "kind": "utxo",
-  "api": "blockbook",
   "blockchain": "Bitcoin",
   "symbol": "LTC",
   "decimals": 8,
   "endpoints": [
-   "https://ltc1.trezor.io"
+   "https://litecoinspace.org/api"
   ],
-  "explorer": "https://ltc1.trezor.io",
+  "explorer": "https://litecoinspace.org",
   "txPath": "/tx/",
   "accountPath": "/address/",
   "path": "m/84'/2'/0'/0/0",
