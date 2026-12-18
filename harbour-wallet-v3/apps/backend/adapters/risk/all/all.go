@@ -3,4 +3,5 @@ package all
 
 import (
 	_ "harbour/backend/adapters/risk/alchemy"
+	_ "harbour/backend/adapters/risk/simulatev1"
 )

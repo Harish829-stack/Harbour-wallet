@@ -76,8 +76,10 @@ prices:
 
 # Transaction simulation before signing (risk.Simulator). Chains without a
 # "risk:" block fall back to eth_call + eth_estimateGas through rpc-gateway.
+# evm-simulatev1 (standard eth_simulateV1 + traceTransfers) replaces alchemy-simulate: Alchemy retired
+# alchemy_simulateAssetChanges on 2026-09-30 (runtime check 2026-12-18: "Internal server error").
 risk:
-  adapter: alchemy-simulate
+  adapter: evm-simulatev1
   options:
     key_env: ALCHEMY_API_KEY
 
