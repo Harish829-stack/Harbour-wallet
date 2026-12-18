@@ -24,7 +24,7 @@ chains:
       coingecko: {platform: ethereum, onchain_network: eth}
       alchemy: {network: eth-mainnet}
     risk:
-      alchemy-simulate: {network: eth-mainnet}
+      evm-simulatev1: {network: eth-mainnet}
   base:
     family: evm
     evm_chain_id: 8453
@@ -46,7 +46,7 @@ chains:
       coingecko: {platform: base, onchain_network: base}
       alchemy: {network: base-mainnet}
     risk:
-      alchemy-simulate: {network: base-mainnet}
+      evm-simulatev1: {network: base-mainnet}
   sepolia:
     family: evm
     evm_chain_id: 11155111
@@ -59,6 +59,8 @@ chains:
       - {provider: infura,  key: infura-a,  network: sepolia}
     sources:
       alchemy: {network: eth-sepolia, webhook_network: ETH_SEPOLIA, categories: "external,erc20,erc721,erc1155"}
+    risk:
+      evm-simulatev1: {network: eth-sepolia}
   base-sepolia:
     family: evm
     evm_chain_id: 84532
@@ -71,6 +73,8 @@ chains:
       - {provider: infura,  key: infura-a,  network: base-sepolia}
     sources:
       alchemy: {network: base-sepolia, webhook_network: BASE_SEPOLIA, categories: "external,erc20,erc721,erc1155"}
+    risk:
+      evm-simulatev1: {network: base-sepolia}
   # Solana: served by the RPC proxy only (POST /v1/rpc/solana, /v1/rpc/solana-devnet): balances, tokens, fees, history reads,
   # staking reads and sendTransaction. No indexer source, chain client or price source: the extension reads history from RPC
   # and prices from its own market data. Leave a network out of ENABLED_CHAINS and the extension uses its public RPC list.
