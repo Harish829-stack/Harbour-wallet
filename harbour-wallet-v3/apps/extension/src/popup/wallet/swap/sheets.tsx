@@ -25,7 +25,7 @@ const Row: React.FC<{ title: string; desc: string; on: boolean; onChange: (v: bo
 );
 
 // TW SettingsModal: slippage stepper (±0.1, ≤5), presets 0.1/0.5/1.0/2.5, >5% warning, plus the
-// swap settings flags (mev, solanaTurboSwaps, unlimitedAllowance).
+// swap settings flags (mev, solanaTurboSwaps).
 export const SwapSettingsSheet: React.FC<{ onClose: () => void; fromDomainId?: string }> = ({ onClose, fromDomainId }) => {
   const { settings } = useSwapStore();
   const [draft, setDraft] = useState(settings.slippage);
@@ -59,9 +59,6 @@ export const SwapSettingsSheet: React.FC<{ onClose: () => void; fromDomainId?: s
         desc="Get fair swap prices by shielding your transactions from MEV. Applies to Ethereum and BNB Smart Chain, where a protected broadcast endpoint is available." />
       <Row testid="setting-solana-turbo" title="Solana turbo swaps" on={settings.solanaTurbo} onChange={(v) => save({ solanaTurbo: v })}
         desc="Control how fast your transactions will land. Turbo costs more SOL, but will also be faster." />
-      <Row testid="setting-unlimited-allowance" title="Unlimited allowance" on={settings.unlimitedAllowance} onChange={(v) => save({ unlimitedAllowance: v })}
-        desc="Approve a token once and swap any amount later. Off is safer: each swap approves only the amount it spends."
-        warn="Unlimited approval is not safe unless you fully trust the contract" />
       <DustPanel domainId={fromDomainId && domainById(fromDomainId)?.kind !== 'utxo' ? fromDomainId : 'ethereum'} />
     </Sheet>
   );

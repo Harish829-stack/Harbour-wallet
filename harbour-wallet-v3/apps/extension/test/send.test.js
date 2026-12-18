@@ -400,3 +400,23 @@ test('provider audit ENS-01: an ENS name resolves only when independent RPCs agr
   const down = async (url, m, p) => { if (url.includes('b.invalid')) throw new Error('down'); return answer(() => target)(url, m, p); };
   assert.equal((await S.resolveEns('vitalik.eth', urls, down)).toLowerCase(), target);
 });
+test('provider audit UTXO-01: an absurd indexer fee rate or a fee larger than the amount is refused, at quote and at signing', async () => {
+  const c = chain('bitcoin'); const me = await account(c); const to = await otherAddress(c);
+  const utxo = { txid: 'dd'.repeat(32), vout: 0, value: 10_000_000, status: { confirmed: true } };
+  // a compromised indexer reports 5,000 sat/vB for every tier
+  const evil = mockFetch(esplora([utxo], { fastestFee: 5000, halfHourFee: 5000, hourFee: 5000, economyFee: 5000, minimumFee: 5000 }));
+  const p = params(c, me.address, to, 1_000_000n);
+  const q = await S.familyOf(c).quote(env(evil), p);
+  assert.ok(q.issues.some((i) => i.code === 'fee-too-high' && i.blocking), JSON.stringify(q.issues));
+  await assert.rejects(S.familyOf(c).build(env(evil), p, me.key, q, 'average'), (e) => e.code === 'fee-too-high');
+  // normal rates, but the fee would be larger than what is sent
+  const f = mockFetch(esplora([utxo], { fastestFee: 120, halfHourFee: 100, hourFee: 80, economyFee: 60, minimumFee: 1 }));
+  const small = params(c, me.address, to, 10_000n);   // ~14,000 sat fee at 100 sat/vB, accepted by wallet-core's own dust rule
+  const qs = await S.familyOf(c).quote(env(f), small);
+  // wallet-core's own planner already refuses this (fee > amount → error); Harbour's UTXO-01 check is the second guard
+  assert.ok(qs.issues.some((i) => i.blocking && ['fee-too-high', 'insufficient-funds'].includes(i.code)), JSON.stringify(qs.issues));
+  await assert.rejects(S.familyOf(c).build(env(f), small, me.key, qs, 'average'), (e) => ['fee-too-high', 'insufficient-funds'].includes(e.code));
+  // a normal send is unaffected
+  const ok = await S.familyOf(c).quote(env(f), p); assert.deepEqual(ok.issues.filter((i) => i.blocking), []);
+  assert.equal(S.UTXO_MAX_FEE_RATE.bitcoin, 1000);
+});

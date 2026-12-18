@@ -15,6 +15,8 @@ export const USDCE = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
 export const ONRAMP = '0x93070a847efEf7F70739046A929D47a521F5B8ee' as const;
 export const CTF = '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045' as const;
 export const EXCHANGES = { ctf: '0xE111180000d2663C0091e4f400237545B87B996B', negRisk: '0xe2222d279d744050d28e00520010520000310F59' } as const;
+/** Neg Risk Adapter (docs.polymarket.com/resources/contracts, checked 2026-12-17): for neg-risk markets the CLOB also checks pUSD and CTF approvals for it. */
+export const NEG_RISK_ADAPTER = '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296' as const;
 const ZERO32 = `0x${'0'.repeat(64)}` as Hex;
 type F = typeof fetch;
 const j = async (f: F, url: string, init?: RequestInit) => { const r = await f(url, { ...init, signal: AbortSignal.timeout(12000) }); const b = await r.json().catch(() => null); if (!r.ok) throw Object.assign(new Error(b?.error ?? b?.message ?? `HTTP ${r.status}`), { status: r.status }); return b; };

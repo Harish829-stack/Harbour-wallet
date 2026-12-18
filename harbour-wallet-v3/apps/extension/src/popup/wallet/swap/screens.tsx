@@ -71,7 +71,6 @@ export const SwapAssetPickerScreen: React.FC<Ctx> = (c) => {
 // ---------- Confirm + staged execution (approve -> submit) ----------
 export const SwapConfirmScreen: React.FC<Ctx> = (c) => {
   const route: SwapRoute | undefined = c.params?.route;
-  const unlimited = c.params?.unlimited === true;
   const severity: string = c.params?.severity ?? 'none';
   const s = useSwapStore();
   const [phase, setPhase] = useState<'review' | 'approving' | 'submitting'>('review');
@@ -143,10 +142,9 @@ export const SwapConfirmScreen: React.FC<Ctx> = (c) => {
       {step.priceImpact != null && <DetailRow label="Price impact"><span style={{ color: severity === 'severe' ? T.error : severity === 'moderate' ? 'var(--hb-warn-ink)' : T.text }}>{step.priceImpact.toFixed(2)}%</span></DetailRow>}
       {step.networkFee && <DetailRow label="Network fee">{step.networkFee.upperBound ? '≤ ' : '≈ '}{fmtToken(fromAtomic(step.networkFee.amount, step.networkFee.decimals))} {step.networkFee.symbol}{step.networkFee.usd != null ? ` (${fmtUsd(step.networkFee.usd)})` : ''}</DetailRow>}
       {step.providerFees.map((f, i) => <DetailRow key={i} label={f.name || 'Provider fee'}>{fmtToken(fromAtomic(f.amount, f.decimals))} {f.symbol}</DetailRow>)}
-      {needsApproval && <DetailRow label="Token approval">{unlimited ? 'Unlimited' : `${fmtToken(fromAtomic(step.approval!.minAmount, step.from.asset.decimals))} ${step.from.asset.symbol}`}</DetailRow>}
+      {needsApproval && <DetailRow label="Token approval">{`${fmtToken(fromAtomic(step.approval!.minAmount, step.from.asset.decimals))} ${step.from.asset.symbol}`}</DetailRow>}
       {step.executionSeconds != null && <DetailRow label="Estimated time">~{Math.max(1, Math.round(step.executionSeconds))}s</DetailRow>}
       {s.settings.mev && step.fromDomainId !== 'solana' && <Notice tone="info">Best price execution is on: the transaction is sent through a MEV-protected RPC where one is available for this network.</Notice>}
-      {needsApproval && unlimited && <Notice tone="warning">Unlimited approval lets this contract spend all of your {step.from.asset.symbol} until you revoke it. Turn it off in swap settings to approve only this amount.</Notice>}
       {severity === 'severe' && <Notice tone="warning">High price impact: you may receive much less than the market value of what you send.</Notice>}
       {expired && <Notice tone="error">This quote is too old. Go back to get a fresh one.</Notice>}
       {err && <Notice tone="error">{err}</Notice>}

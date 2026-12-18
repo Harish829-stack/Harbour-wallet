@@ -127,8 +127,8 @@ test('T-DEFI-001: quote → preview → approve (exact amount, to the LI.FI Diam
   const skip = await send({ type: 'swapApprove', routeId: p2.routeId, confirmId: p2.confirmId }); assert.equal(skip.skipped, true); assert.equal(S.raws.length, 2);
 });
 
-test('T-DEFI-001: unlimited approval only from the swap setting; a stepTransaction that pays someone else, targets another contract or changes the amount is refused unsigned', async () => {
-  // the popup cannot ask for unlimited: only the user's swap setting can
+test('T-DEFI-001 / provider audit SWP-02: approvals are always the exact amount (no unlimited option, even from an old stored setting); a stepTransaction that pays someone else, targets another contract or changes the amount is refused unsigned', async () => {
+  // neither the popup nor a stored setting can ask for unlimited
   let p = await previewed();
   assert.equal((await send({ type: 'swapApprove', routeId: p.routeId, confirmId: p.confirmId, unlimited: true })).ok, true);
   assert.equal(decodeFunctionData({ abi: erc20Abi, data: S.raws.at(-1).data }).args[1], 100_000_000n);
@@ -136,7 +136,8 @@ test('T-DEFI-001: unlimited approval only from the swap setting; a stepTransacti
   assert.equal((await send({ type: 'swapSetSettings', patch: { unlimitedAllowance: true } })).ok, true);
   p = await previewed();
   assert.equal((await send({ type: 'swapApprove', routeId: p.routeId, confirmId: p.confirmId })).ok, true);
-  assert.equal(decodeFunctionData({ abi: erc20Abi, data: S.raws.at(-1).data }).args[1], 2n ** 256n - 1n);
+  assert.equal(decodeFunctionData({ abi: erc20Abi, data: S.raws.at(-1).data }).args[1], 100_000_000n, 'SWP-02: exact even with the old setting on');
+  assert.equal((await send({ type: 'swapState' })).settings?.unlimitedAllowance, undefined, 'setting no longer exists');
   await send({ type: 'swapSetSettings', patch: { unlimitedAllowance: false } });
   const n = S.raws.length;
   for (const over of [{ transactionRequest: { data: swapData(EVIL) } }, { transactionRequest: { to: EVIL } }, { action: { fromAmount: '200000000' } }, { transactionRequest: { chainId: 56 } }, { transactionRequest: { value: '0x1' } }, { estimate: { toAmountMin: '1000' } }]) {
