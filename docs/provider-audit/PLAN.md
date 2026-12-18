@@ -203,11 +203,13 @@ never print them).
 | Bitcoin (mempool.space) | OK; fees 1 sat/vB (far below the UTXO-01 cap) | — |
 | Solana devnet faucet | RPC airdrop closed ("Request test SOL at faucet.solana.com") | User funds via faucet.solana.com |
 | **Harbour backend, live** (current code: rpc-gateway + api on the harbour_default infra) | Boots with no warnings/errors (incl. evm-simulatev1); device register; RPC proxy sepolia/base-sepolia/solana-devnet; Lido APR; ramps config; ramps quotes INR→ETH real quotes (BestPrice/Recommended, IMPS), EUR-in-India correctly "unavailable"; swap token lookup with live price; portfolio | — |
-| On-chain testnet flows (send, swap, earn, smart account, WalletConnect) | **Pending**: audit wallet `0xb1CE…dc63` / `9i7t…dswQ` not funded yet | Run after funding |
+| **On-chain testnet flows** (2026-12-18, `apps/extension/scripts/testnet-onchain-e2e.mjs`, Harbour's own code, audit wallet funded by the user) | **All pass.** Sends via the send engine: Sepolia `0x7c934dd9…7912`, Base Sepolia `0x4a234194…33ca`, Solana Devnet `2rmZbrtE…1buW`. Sepolia wrap/unwrap. Uniswap Trading API swap ETH→LINK and back (exact approval, never unlimited). Aave V3 supply + withdraw of LINK (exact approval). Live tampering of Uniswap's real answer (router swapped / minimum lowered / ETH value doubled) refused before signing. Smart account `p5-e2e.mjs` on Base Sepolia 23/23 (7702 upgrade, allowance/calldata/delegate limits, revoke). WalletConnect: real Reown relay session, Verify context delivered (validation UNKNOWN, not scam), `personal_sign` verifies. Run 1: 11/14 (2 Aave checks failed on a 1-wei test tolerance vs Aave's scaled-balance rounding of 4 wei; WC SignClient import shape) → harness fixed, run 2: 12/12. Spent ≈0.0002 Sepolia ETH, ≈0.0031 Base Sepolia ETH, 0.000005 SOL | Harbour-served networks reached through public RPCs in this run (no device-signed fetch hook in node); the Harbour RPC proxy itself passed via hbdevice above |
 
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).
 - 2026-12-17: plan file kept at repo-root `docs/provider-audit/PLAN.md` as the command specifies (other project docs live in `documentation/`).
 
+- 2026-12-18: commits authored as the user (Harish829-stack) on branch `harish/provider-audit` (same trees as `audit/provider-audit`, re-authored, plus the on-chain run).
+
 ## Next step
-On the Mac: `npm ci` in `apps/extension` (dependencies changed). Then: backend `make test`; a real-Ledger check (import, EVM send on Sepolia, BTC testnet if used); testnet smoke run (swap, WC sign, ENS send).
+User decisions: Dogecoin/Dash backend (keyed provider or disable), Blast (hide or keyed RPC), SNS (fail closed or add `.sns`), Onramper production key. Not testable here: a real-Ledger check (import, EVM send on Sepolia), Polymarket (DNS-blocked network). On the Mac: `npm ci` in `apps/extension` (dependencies changed).
