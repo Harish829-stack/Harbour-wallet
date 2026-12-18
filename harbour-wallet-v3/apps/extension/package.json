@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Harbour Wallet — MV3 crypto wallet (RE-aligned with Trust Wallet; wallet-core crypto)",
+  "description": "Harbour Wallet \u2014 MV3 crypto wallet (RE-aligned with Trust Wallet; wallet-core crypto)",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/prepare-wasm.mjs && node scripts/build-inpage.mjs && node scripts/build-content.mjs && tsc --noEmit && vite build",
@@ -35,13 +35,13 @@
     "@noble/hashes": "1.5.0",
     "@polkadot/api": "16.5.6",
     "@reduxjs/toolkit": "2.2.7",
-    "@reown/walletkit": "1.6.0",
+    "@reown/walletkit": "1.7.0",
     "@ton/core": "0.60.1",
     "@ton/crypto": "3.3.0",
     "@ton/ton": "15.3.1",
     "@trustwallet/wallet-core": "4.8.2",
-    "@walletconnect/core": "2.25.0",
-    "@walletconnect/utils": "2.25.0",
+    "@walletconnect/core": "2.26.1",
+    "@walletconnect/utils": "2.26.1",
     "buffer": "5.7.1",
     "jsqr": "1.4.0",
     "lottie-web": "5.13.0",
@@ -49,7 +49,7 @@
     "qrcode": "1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "viem": "2.31.4",
+    "viem": "2.58.14",
     "webextension-polyfill": "0.12.0"
   },
   "devDependencies": {
@@ -76,6 +76,6 @@
   },
   "overrides": {
     "axios": "1.20.0",
-    "ws": "8.22.0"
+    "ws": "8.23.3"
   }
 }
