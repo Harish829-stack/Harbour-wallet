@@ -3,7 +3,7 @@
 - Branch: `audit/provider-audit` (from `feat/onramper` @ eeb884a)
 - Scope: `harbour-wallet-v3/apps/extension` + `harbour-wallet-v3/apps/backend`
 - Started: 2026-12-17
-- Status: **Phase 2 complete (2026-12-17) — waiting for the user's decisions below**
+- Status: **Phase 2 complete; all six decisions fixed and verified (2026-12-18)**
 - Rules: testnets/sandboxes/forks/mocks only; no real keys; ask before touching key-management/signing code or making breaking upgrades; nothing marked passed without evidence.
 
 ## Phase 1 — Provider inventory, ranked by risk
@@ -161,9 +161,23 @@ Verified: webhook HMAC-SHA256 over the raw body, compared in constant time; size
 - **Test evidence:** fresh Linux `npm ci` copy: unit 763/765, QA 315/319. Every failure is a fixture-path artifact of running outside the repo (`research/`, `qa/FEATURE_INVENTORY.md`), and all were present before any change.
 - Commits: `eb77457` (P1), `4d64a19` (P2/P3), `fe1ce8f` (P4–P10), this one (P11–P15 + summary).
 
+## Decisions implemented (2026-12-18, user: "fix these 6")
+| ID | Fix | Evidence |
+|---|---|---|
+| SWP-02 | "Unlimited allowance" swap setting removed; approvals are always the exact amount; an old stored flag is dropped on read. | `test/qa/swap-flow.test.js` T-DEFI-001/SWP-02 (failed before) |
+| PM-01 | Neg-risk markets also approve the pinned Neg Risk Adapter `0xd91E80…5296` (pUSD for buys, CTF for sells), per docs.polymarket.com. | `test/qa/venue-secrets.test.js` PM-01 (failed before) |
+| UTXO-01 | Fee-rate caps per vbyte: BTC/LTC/DASH 1,000, DOGE 100,000; checked at quote and again in `build` before the key is used; fee above the amount refused (wallet-core already refuses this case too). | `test/send.test.js` UTXO-01 (failed before) |
+| SUP-01 | viem 2.31.4 → 2.58.14 (inside the MetaMask kit's `^2.31.4` peer range); `ws` override 8.22.0 → 8.23.3; `semver@^7` override → 7.8.6. | audit gate passes |
+| WC-02 | `@reown/walletkit` 1.7.0 with `@walletconnect/core`/`utils` 2.26.1 (the version walletkit ships, so one WalletConnect core is bundled). | WC tests pass |
+| LED-01 | LedgerJS removed (`hw-transport-webhid`, `hw-app-eth/btc/solana`); `popup/ledger/device.ts` rebuilt on Ledger's Device Management Kit (DMK 1.14.0, web-hid transport 1.2.5, signer kits eth 1.20.1 / solana 1.17.0 / bitcoin 1.3.4) with the same exported API. Bitcoin now signs a PSBT (prev tx + witness UTXO + BIP-32 origin) built with `bitcoinjs-lib` 6.1.9; inputs not paid to the device's key are refused. Optional `VITE_HB_LEDGER_ORIGIN_TOKEN` enables Ledger's full clear signing and Transaction Checks (partner token from Ledger). | `test/ledger-device.test.js` 7/7 (fake DMK, real signers: ETH signature recovers to the account, PSBT signs/finalises and pays the prepared outputs, BIP-32 vector, error mapping). **Not tested on a real Ledger.** |
+
+**Verification (Linux copy mirroring the repo layout, fresh `npm ci`):** `tsc` clean; unit 775/776 (1 skipped, 0 failed); QA 326/326; lint clean on every changed file (the repo-wide lint has 71 pre-existing `no-undef` errors in 3 untouched test files); `npm audit` gate passes (high: only the excepted `zod`); `npm ls` consistent; production build passes, no LedgerJS in the bundle, DMK only in the lazily loaded Ledger chunk (1.38 MB, was 574 KB). Frozen secure files unchanged since the audit started (`FROZEN_BASE=eeb884a` passes; the default base `cd72c53` already failed before this audit because of commit `367b5e1`).
+
+**Remaining advisories (moderate, accepted):** `uuid` via `@metamask/utils` (pre-existing); `stream-json` via `@solana/web3.js` → `jayson` inside Ledger's Solana signer (Node JSON-RPC streaming path, not used in the extension). The `picomatch` exception in `audit-exceptions.json` no longer matches anything and can be removed.
+
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).
 - 2026-12-17: plan file kept at repo-root `docs/provider-audit/PLAN.md` as the command specifies (other project docs live in `documentation/`).
 
 ## Next step
-User decides SWP-02, SUP-01, WC-02, LED-01, PM-01, UTXO-01; then run backend `make test` and a testnet smoke run (swap, WC sign, ENS send).
+On the Mac: `npm ci` in `apps/extension` (dependencies changed). Then: backend `make test`; a real-Ledger check (import, EVM send on Sepolia, BTC testnet if used); testnet smoke run (swap, WC sign, ENS send).
