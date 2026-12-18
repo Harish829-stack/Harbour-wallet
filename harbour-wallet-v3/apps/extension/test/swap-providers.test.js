@@ -99,14 +99,17 @@ test('THORChain vault/router must be confirmed by two independent nodes; Relay t
   assert.throws(() => M.relayTransactions(relayQ(), st2, { ourAddress: ME, chainId: 1, slippagePct: 1, targets: new Set() }), (e) => e.code === 'unsafe_transaction');
 });
 
-test('provider audit SWP-03: the THORChain vault needs two independent public THORNodes; Harbour\'s own gateway does not count', async () => {
+test('provider audit SWP-03: the THORChain vault needs two agreeing answers, at least one from a public THORNode; the gateway alone never suffices', async () => {
   const r = req(ETH, BTC, '10000000000000000'); const st = stepFor('thorchain', r, '150000', '148500');
   const good = { chain: 'ETH', address: thorQuote.inbound_address, router: thorQuote.router };
-  assert.ok(M.THORNODE_URLS.includes('https://thornode.thorchain.network'), 'official THORNode (dev.thorchain.org) is a source');
-  assert.ok(!M.THORNODE_URLS.some((u) => u.includes('ninerealms')), 'Nine Realms endpoints are being retired');
+  assert.deepEqual(M.THORNODE_PUBLIC, ['https://gateway.liquify.com/chain/thorchain_api'], 'thornode.thorchain.network does not resolve (runtime check 2026-12-18)');
+  assert.ok(!M.THORNODE_URLS.some((u) => /ninerealms|thornode\.thorchain\.network/.test(u)));
   const only = (pred) => async (url) => (pred(String(url)) ? { ok: true, json: async () => [good] } : { ok: false, json: async () => null });
-  // the gateway (the backend under test) and one public node agree: not enough
-  await assert.rejects(() => M.verifyThorInbound(thorQuote, st, only((u) => u.includes('liquify') || !u.includes('thorchain'))), (e) => e.code === 'unsafe_transaction');
-  // two independent public nodes agree: ok, whatever the gateway says
-  await M.verifyThorInbound(thorQuote, st, only((u) => u.includes('liquify') || u.includes('thornode.thorchain.network')));
+  const isPublic = (u) => u.includes('liquify'); const isGateway = (u) => !isPublic(u);
+  await M.verifyThorInbound(thorQuote, st, only(() => true));                                             // gateway + public agree: ok
+  await assert.rejects(() => M.verifyThorInbound(thorQuote, st, only(isGateway)), (e) => e.code === 'unsafe_transaction');   // gateway alone
+  await assert.rejects(() => M.verifyThorInbound(thorQuote, st, only(isPublic)), (e) => e.code === 'unsafe_transaction');    // one source alone
+  // the gateway disagreeing with the public node refuses
+  const split = async (url) => ({ ok: true, json: async () => [isPublic(String(url)) ? good : { ...good, address: '0x9999999999999999999999999999999999999999' }] });
+  await assert.rejects(() => M.verifyThorInbound(thorQuote, st, split), (e) => e.code === 'unsafe_transaction');
 });

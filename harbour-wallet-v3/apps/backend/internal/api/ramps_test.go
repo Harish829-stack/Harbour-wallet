@@ -67,13 +67,19 @@ func TestRampsQuotesNormalisesAndValidates(t *testing.T) {
 	mu.Lock()
 	paths, queries := append([]string(nil), gotPaths...), append([]string(nil), gotQueries...)
 	mu.Unlock()
-	if len(paths) == 0 {
-		t.Fatal("upstream never called")
-	}
+	// besides the quotes, the handler asks /supported/payment-types/<fiat> which methods to quote; every quote call is checked
+	quotes := 0
 	for i := range paths {
+		if !strings.HasPrefix(paths[i], "/quotes/") {
+			continue
+		}
+		quotes++
 		if paths[i] != "/quotes/eur/eth" || !strings.Contains(queries[i], "country=de") || !strings.Contains(queries[i], "platform=browser-extension") {
 			t.Fatalf("%s ? %s", paths[i], queries[i])
 		}
+	}
+	if quotes == 0 {
+		t.Fatalf("no quote request reached the upstream: %v", paths)
 	}
 	for _, q := range []string{"type=swap&source=eur&destination=eth&amount=1", "source=eur&destination=eth&amount=0", "source=eur&destination=eth&amount=1e3",
 		"source=eur/../x&destination=eth&amount=1", "source=eur&destination=eth&amount=1&payment_method=a%20b", "source=&destination=eth&amount=1",

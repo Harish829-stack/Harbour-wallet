@@ -25,10 +25,9 @@ const (
 
 // newSwapService builds the swap service from the gateway's keys and hosts.
 func newSwapService(keys GatewayKeys, hosts GatewayHosts, now func() time.Time, log *slog.Logger) *swapsvc.Service {
+	// One public THORNode: thornode.thorchain.network (listed by dev.thorchain.org) does not resolve and Nine Realms' hosts are gone
+	// (runtime check 2026-12-18). Add a second host here when one exists.
 	thor := []string{hosts.Thor}
-	if hosts.Thor == DefaultGatewayHosts().Thor {
-		thor = append(thor, "https://thornode.thorchain.network") // second public THORNode (dev.thorchain.org; Nine Realms is retiring its endpoints)
-	}
 	return swapsvc.New(swapsvc.Config{
 		Keys:     swapsvc.Keys{LiFi: keys.LiFi, Jupiter: keys.Jupiter, Relay: keys.Relay, Uniswap: keys.Uniswap},
 		Hosts:    swapsvc.Hosts{LiFi: hosts.LiFi, Jupiter: hosts.Jupiter, Relay: hosts.Relay, Uniswap: hosts.Uniswap, Thor: thor},

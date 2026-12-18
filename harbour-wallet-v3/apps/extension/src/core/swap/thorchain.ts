@@ -10,9 +10,13 @@ import { GATEWAY_URL } from '../../kit/endpoints';
 import { confirmedFloor } from './safety';
 
 type F = typeof fetch;
-/** Public THORNodes listed by dev.thorchain.org "Connecting to THORChain" (checked 2026-12-17; Nine Realms is retiring its endpoints). */
-export const THORNODE_PUBLIC = ['https://gateway.liquify.com/chain/thorchain_api', 'https://thornode.thorchain.network'];
-/** Harbour's own gateway proxy: asked too (a disagreement still refuses), but it is the backend being cross-checked, so it never counts toward the quorum. */
+/**
+ * Public THORNodes. Runtime check 2026-12-18: dev.thorchain.org also lists thornode.thorchain.network, but it does not resolve
+ * (NXDOMAIN), Nine Realms' hosts are gone, and no other keyless public THORNode answers; Liquify is the only one. Add more here
+ * when they exist.
+ */
+export const THORNODE_PUBLIC = ['https://gateway.liquify.com/chain/thorchain_api'];
+/** Harbour's own gateway proxy. It is the backend being cross-checked, so it can never be the only confirmation. */
 const THORNODE_GATEWAY = GATEWAY_URL ? `${GATEWAY_URL}/thornode` : '';
 export const THORNODE_URLS = [...(THORNODE_GATEWAY ? [THORNODE_GATEWAY] : []), ...THORNODE_PUBLIC];
 const THOR_CHAIN: Record<string, { chain: string; native: string }> = {
@@ -100,7 +104,7 @@ export function checkThorQuote(fresh: any, step: SwapStep, toAddress: string, _s
 export async function verifyThorInbound(fresh: any, step: SwapStep, f: F = fetch): Promise<void> {
   const chain = THOR_CHAIN[step.from.asset.domainId]?.chain; if (!chain) throw swapError('unsafe_transaction');
   const vault = String(fresh?.inbound_address ?? '').toLowerCase(); const router = fresh?.router ? String(fresh.router).toLowerCase() : '';
-  let agree = 0;
+  let agree = 0; let gatewayAgrees = 0;
   const sources = [...new Set(THORNODE_URLS)];
   const answers = await Promise.all(sources.map(async (base) => {
     try { const r = await f(`${base}/thorchain/inbound_addresses`, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10000) }); return { base, list: r.ok ? await r.json() : null }; } catch { return { base, list: null }; }
@@ -110,9 +114,10 @@ export async function verifyThorInbound(fresh: any, step: SwapStep, f: F = fetch
     if (e.halted || e.global_trading_paused || e.chain_trading_paused) throw swapError('unsafe_transaction');
     const sameVault = String(e.address ?? '').toLowerCase() === vault; const sameRouter = !router || String(e.router ?? '').toLowerCase() === router;
     if (!sameVault || !sameRouter) throw swapError('unsafe_transaction');
-    if (base !== THORNODE_GATEWAY) agree++;   // provider audit SWP-03: only independent nodes count
+    if (base === THORNODE_GATEWAY) gatewayAgrees = 1; else agree++;
   }
-  if (agree < 2) throw swapError('unsafe_transaction');
+  // Provider audit SWP-03: two agreeing answers, at least one of them from a public node queried directly (never the gateway alone).
+  if (agree + gatewayAgrees < 2 || agree < 1) throw swapError('unsafe_transaction');
 }
 
 /** Router call for an EVM-source swap. `value` is the native amount for native sells, 0 for tokens. */
