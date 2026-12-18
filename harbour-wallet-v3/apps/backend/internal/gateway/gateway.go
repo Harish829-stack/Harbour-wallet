@@ -281,11 +281,32 @@ func errString(resp *rpc.Response, err error) string {
 	return ""
 }
 
-func (p *Pool) hedgeDelay(m *member) time.Duration {
-	st := m.win.stats(time.Now())
-	d := st.p90
+// hedgeUnknown is the latency assumed for a member with fewer than 5 recent samples.
+const hedgeUnknown = 300 * time.Millisecond
+
+// expectedLatency is a member's recent p90, or hedgeUnknown when it has too few samples.
+func expectedLatency(m *member, now time.Time) time.Duration {
+	st := m.win.stats(now)
 	if st.n < 5 {
-		d = 300 * time.Millisecond
+		return hedgeUnknown
+	}
+	return st.p90
+}
+
+// hedgeDelay is how long a user-facing read waits for its first upstream before also asking a second one: the first member's
+// own p90, capped at the healthiest eligible member's. Without the cap, a member that has degraded to a steady slowness has that
+// slowness as its p90, so the hedge fired only when its slow answer was arriving anyway (make test, TestHedgingOnlyForUserFacing,
+// 2026-12-18). When every member is equally slow the cap equals that latency, so no extra upstream load is added.
+func (p *Pool) hedgeDelay(m *member) time.Duration {
+	now := time.Now()
+	d := expectedLatency(m, now)
+	for _, o := range p.members {
+		if o == m || !o.br.eligible(now) {
+			continue
+		}
+		if l := expectedLatency(o, now); l < d {
+			d = l
+		}
 	}
 	if d < p.gcfg.HedgeMin {
 		d = p.gcfg.HedgeMin
