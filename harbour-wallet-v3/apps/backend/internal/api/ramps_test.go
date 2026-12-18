@@ -35,9 +35,13 @@ func TestRampsDisabledAnswers503(t *testing.T) {
 }
 
 func TestRampsQuotesNormalisesAndValidates(t *testing.T) {
-	var gotPath, gotQuery string
+	// Quotes are fetched for every payment method in parallel (69969b5), so the fake upstream is called concurrently.
+	var mu sync.Mutex
+	var gotPaths, gotQueries []string
 	s, _ := rampsServer(t, func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		mu.Lock()
+		gotPaths, gotQueries = append(gotPaths, r.URL.Path), append(gotQueries, r.URL.RawQuery)
+		mu.Unlock()
 		w.Write([]byte(`[{"ramp":"Banxa","paymentMethod":"CreditCard","payout":0.05,"rate":2000,"availablePaymentMethods":[{"paymentTypeId":"creditcard","name":"Card"}],"recommendations":["BestPrice"]},
 			{"ramp":"moonpay","errors":[{"type":"x","errorId":6103,"message":"Minimum is 30"}]},{"ramp":"bad provider!","payout":1}]`))
 	})
@@ -60,8 +64,16 @@ func TestRampsQuotesNormalisesAndValidates(t *testing.T) {
 	if strings.Contains(w.Body.String(), "Minimum is 30") {
 		t.Fatal("raw upstream error text leaked to the client")
 	}
-	if gotPath != "/quotes/eur/eth" || !strings.Contains(gotQuery, "country=de") || !strings.Contains(gotQuery, "platform=browser-extension") {
-		t.Fatalf("%s ? %s", gotPath, gotQuery)
+	mu.Lock()
+	paths, queries := append([]string(nil), gotPaths...), append([]string(nil), gotQueries...)
+	mu.Unlock()
+	if len(paths) == 0 {
+		t.Fatal("upstream never called")
+	}
+	for i := range paths {
+		if paths[i] != "/quotes/eur/eth" || !strings.Contains(queries[i], "country=de") || !strings.Contains(queries[i], "platform=browser-extension") {
+			t.Fatalf("%s ? %s", paths[i], queries[i])
+		}
 	}
 	for _, q := range []string{"type=swap&source=eur&destination=eth&amount=1", "source=eur&destination=eth&amount=0", "source=eur&destination=eth&amount=1e3",
 		"source=eur/../x&destination=eth&amount=1", "source=eur&destination=eth&amount=1&payment_method=a%20b", "source=&destination=eth&amount=1",
