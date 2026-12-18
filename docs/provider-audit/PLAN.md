@@ -175,6 +175,36 @@ Verified: webhook HMAC-SHA256 over the raw body, compared in constant time; size
 
 **Remaining advisories (moderate, accepted):** `uuid` via `@metamask/utils` (pre-existing); `stream-json` via `@solana/web3.js` → `jayson` inside Ledger's Solana signer (Node JSON-RPC streaming path, not used in the extension). The `picomatch` exception in `audit-exceptions.json` no longer matches anything and can be removed.
 
+
+## Runtime checks (2026-12-18, Docker on the user's Mac, real keys from apps/backend/.env, nothing signed or broadcast)
+Tooling: `golang:1.26` and `curl` containers; backend live tests (`-tags live`), the extension's `scripts/live-swap-check.mjs` on the
+captured answers, probe scripts in `harbour-wallet-v3/Claude outputs/live-providers-2026-12-18/` (git-untracked; read keys from .env,
+never print them).
+
+| Provider | Runtime result | Action |
+|---|---|---|
+| Backend test suite | `go test -race ./...` all packages pass (after fixes below); hedging test 5/5 repeat runs | — |
+| LI.FI (swap + bridge), Relay (EVM + EVM→Solana), Jupiter, Uniswap (Sepolia) | Real quotes + fresh transactions; **all 16 extension pre-sign checks pass on the real answers** | — |
+| THORChain | Network-wide trading **halted** (Liquify: "trading is halted"); Harbour reports unavailable (fail closed). `thornode.thorchain.network` (listed in THORChain docs) is **NXDOMAIN**; Nine Realms gone; no 2nd keyless public THORNode | **Fixed** `a0ed67a`: quorum = 2 agreeing answers incl. ≥ 1 public node (SWP-03 kept its intent; requiring 2 public nodes would have blocked every swap) |
+| Aave (AaveKit), Lido, Rocket Pool | Markets, supply txs, APRs (2.31% / 2.16%) | — |
+| Alchemy / Infura / Helius / Etherscan | Sepolia, Base Sepolia, Solana devnet OK; `eth_simulateV1` OK | — |
+| **Alchemy simulation (risk adapter)** | `alchemy_simulateAssetChanges` → Internal server error: Alchemy **retired** the simulation API family on 2026-09-30; previews had silently fallen back to eth_call | **Fixed** `85818f6`: new `evm-simulatev1` adapter (eth_simulateV1 + traceTransfers), live-verified on mainnet/Sepolia/Base Sepolia; now also on the active testnets |
+| Pimlico | EntryPoint v0.7 on Sepolia + Base Sepolia, gas price OK; paymaster + 7702 delegate deployed on both | — |
+| Onramper | Staging key works (real quotes: MoonPay, Coinify, Stripe, Onramp Money); **production host 401 with this key** | User: production key before launch |
+| CoinGecko / GeckoTerminal / DefiLlama / GoPlus | OK | — |
+| Hyperliquid | API + Bridge2 contract OK | — |
+| Polymarket | Contracts verified on Polygon; **all Polymarket domains unresolvable from this network (DNS block)**; Harbour fails closed (unknown region = no trading) | Not runtime-testable from here |
+| ENS | publicnode + reth.rs agree (ENS-01 quorum satisfied); LlamaRPC/Ankr dead | — |
+| **SNS (.sol)** | Bonfida proxy 404/1042. Upstream: SNS paused `.sol` resolution in its SDKs (names moved to `.sns`; new `.sol` rolling out Q4 2026–Q1 2027) | **Decision**: keep failing closed ("could not be resolved") or add `.sns` |
+| Public EVM/Solana RPCs (80 endpoints) | 21 dead or now key-only (Ankr except Celo, LlamaRPC, polygon-rpc.com, fantom publicnode, rpc.sepolia.org, Solana Ankr/dRPC) | **Fixed** `b68a661`: pruned; added rpc.fantom.network, api.mainnet.solana.com (≥3 per chain policy) |
+| **Blast (81457)** | All 4 RPCs dead or paid-only (incl. rpc.blast.io) | **Decision**: hide Blast or add a keyed RPC |
+| **Litecoin** | Trezor blockbook 403 ("for Trezor use only") | **Fixed** `b68a661`: litecoinspace.org (Esplora), utxo/fees verified |
+| **Dogecoin, Dash** | Trezor blockbook 403 / dead; no keyless Esplora/blockbook exists | **Decision**: keyed provider (e.g. NOWNodes/QuickNode blockbook) or disable these sends |
+| Bitcoin (mempool.space) | OK; fees 1 sat/vB (far below the UTXO-01 cap) | — |
+| Solana devnet faucet | RPC airdrop closed ("Request test SOL at faucet.solana.com") | User funds via faucet.solana.com |
+| **Harbour backend, live** (current code: rpc-gateway + api on the harbour_default infra) | Boots with no warnings/errors (incl. evm-simulatev1); device register; RPC proxy sepolia/base-sepolia/solana-devnet; Lido APR; ramps config; ramps quotes INR→ETH real quotes (BestPrice/Recommended, IMPS), EUR-in-India correctly "unavailable"; swap token lookup with live price; portfolio | — |
+| On-chain testnet flows (send, swap, earn, smart account, WalletConnect) | **Pending**: audit wallet `0xb1CE…dc63` / `9i7t…dswQ` not funded yet | Run after funding |
+
 ## Decisions
 - 2026-12-17: audit runs on branch `audit/provider-audit` (user request).
 - 2026-12-17: plan file kept at repo-root `docs/provider-audit/PLAN.md` as the command specifies (other project docs live in `documentation/`).
