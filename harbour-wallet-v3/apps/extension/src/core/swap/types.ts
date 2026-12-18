@@ -101,7 +101,6 @@ export interface SwapSettings {
   slippage: string;           // percent string, TW default "2"
   mev: boolean;               // "Best price execution" / MEV protection
   solanaTurbo: boolean;       // "Solana turbo swaps"
-  unlimitedAllowance: boolean;
   /** Gasless swaps (beta): EIP-7702 + sponsored user operation. Only offered when the remote flag is on. */
   gasless: boolean;
   sortBy: SwapSortBy;
@@ -109,7 +108,7 @@ export interface SwapSettings {
 }
 
 export const DEFAULT_SWAP_SETTINGS: SwapSettings = {
-  slippage: '2', mev: false, solanaTurbo: false, unlimitedAllowance: false, gasless: false, sortBy: 'quantity', recentAssets: [],
+  slippage: '2', mev: false, solanaTurbo: false, gasless: false, sortBy: 'quantity', recentAssets: [],
 };
 
 export type SwapStatus = 'approving' | 'swapping' | 'bridging' | 'success' | 'failed' | 'timeout';

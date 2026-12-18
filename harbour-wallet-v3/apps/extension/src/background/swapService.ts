@@ -4,7 +4,7 @@ import { checkToken } from '../kit/clients/securityClient';
 // Swap execution service (background). Mirrors TW's staged swap pipeline recovered from the App
 // chunk actions: FetchSwapQuote -> (StageSwapApproval/ExecuteSwapApproval) -> StageSwapTransaction ->
 // ExecuteSwap/BroadcastSwapTransaction -> GetSwapSettlementStatus -> RecordSwapTransaction.
-import { createPublicClient, http, defineChain, erc20Abi, maxUint256, isAddress, encodeFunctionData } from 'viem';
+import { createPublicClient, http, defineChain, erc20Abi, isAddress, encodeFunctionData } from 'viem';
 import { evmAccountFromBytes } from '../core/provider/evmAccount';
 import { local } from '../core/storage';
 import { rpcUrl, solanaRpcUrl, protectedRpcUrl } from '../core/rpc';
@@ -152,13 +152,15 @@ const fail = (e: any): { ok: false; error: string; code?: string; minAmount?: st
 // ---------- settings & history persistence ----------
 export async function getSettings(): Promise<SwapSettings> {
   const s = (await local.get<Partial<SwapSettings>>(SETTINGS_KEY)) ?? {};
-  return { ...DEFAULT_SWAP_SETTINGS, ...s, slippage: normalizeSlippage(String(s.slippage ?? DEFAULT_SWAP_SETTINGS.slippage)), recentAssets: Array.isArray(s.recentAssets) ? s.recentAssets.slice(0, 6) : [] };
+  // Provider audit SWP-02: unlimited swap approvals were removed; an old stored `unlimitedAllowance` flag is dropped.
+  const { unlimitedAllowance: _dropped, ...rest } = s as Partial<SwapSettings> & { unlimitedAllowance?: unknown };
+  return { ...DEFAULT_SWAP_SETTINGS, ...rest, slippage: normalizeSlippage(String(s.slippage ?? DEFAULT_SWAP_SETTINGS.slippage)), recentAssets: Array.isArray(s.recentAssets) ? s.recentAssets.slice(0, 6) : [] };
 }
 export async function setSettings(patch: Partial<SwapSettings>): Promise<SwapSettings> {
   const cur = await getSettings();
   const next: SwapSettings = { ...cur };
   if (typeof patch.slippage === 'string') next.slippage = normalizeSlippage(patch.slippage);
-  for (const k of ['mev', 'solanaTurbo', 'unlimitedAllowance', 'gasless'] as const) if (typeof patch[k] === 'boolean') next[k] = patch[k] as boolean;
+  for (const k of ['mev', 'solanaTurbo', 'gasless'] as const) if (typeof patch[k] === 'boolean') next[k] = patch[k] as boolean;
   if (patch.sortBy && ['quantity', 'security', 'latency', 'outcome'].includes(patch.sortBy)) next.sortBy = patch.sortBy;
   await local.set(SETTINGS_KEY, next);
   return next;
@@ -337,18 +339,17 @@ function expectedSpender(source: SwapRoute['source'], raw: any): string {
   return String(raw?.estimate?.approvalAddress ?? '');
 }
 
-/** Approve the sold token for a previewed route. Unlimited approvals only when the user turned them on in swap settings. */
+/** Approve the sold token for a previewed route: always the exact amount (provider audit SWP-02: both LI.FI exploits drained only unlimited approvals). */
 export async function approve(deps: SwapDeps, p: { routeId: unknown; confirmId: unknown }) {
   try {
     const h = await heldFor(deps, p.routeId);
     held.checkConfirm(h, p.confirmId);
-    const settings = await getSettings();
-    return await held.exclusive(() => approveHeld(deps, h, settings.unlimitedAllowance));
+    return await held.exclusive(() => approveHeld(deps, h));
   } catch (e) { return fail(e); }
 }
 
-async function approveHeld(deps: SwapDeps, h: HeldRoute, unlimited: boolean) {
-  const p = { route: h.route, unlimited };
+async function approveHeld(deps: SwapDeps, h: HeldRoute) {
+  const p = { route: h.route };
   try {
     const step = checkStepShape(p.route, 0);
     const a = step.approval; const { d, keys, address } = await ourContext(deps, step);
@@ -367,7 +368,7 @@ async function approveHeld(deps: SwapDeps, h: HeldRoute, unlimited: boolean) {
       const { chain, client } = evmClient(d.chainId!);
       const spender = a.spender as `0x${string}`; const token = a.tokenAddress as `0x${string}`;
       const need = BigInt(a.minAmount);
-      const amount = p.unlimited ? maxUint256 : need;
+      const amount = need;
       const send = async (value: bigint) => {
         const gas = await client.estimateContractGas({ account, address: token, abi: erc20Abi, functionName: 'approve', args: [spender, value] });
         const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, value] });
@@ -733,7 +734,7 @@ async function convertDustNow(deps: SwapDeps, assets: SwapAsset[]): Promise<{ ok
       if (!route) { results.push({ assetId: a.assetId, ok: false, error: 'No route' }); continue; }
       const h = await heldFor(deps, route.id);
       if (route.steps[0].approval?.needed) {
-        const ap: any = await approveHeld(deps, h, false);
+        const ap: any = await approveHeld(deps, h);
         if (!ap.ok) { results.push({ assetId: a.assetId, ok: false, error: ap.error ?? 'Approval failed' }); continue; }
       }
       held.consume(route.id);

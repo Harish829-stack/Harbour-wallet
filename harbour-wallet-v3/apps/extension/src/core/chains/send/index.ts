@@ -4,6 +4,7 @@ import type { BuiltTx, FeeTierId, SendAsset, SendEnv, SendFamily, SendParams, Se
 import { SendError } from './types';
 import { evmFamily, iotexFamily } from './evm';
 import { utxoFamily } from './utxo';
+export { UTXO_MAX_FEE_RATE } from './utxo';
 import { solanaFamily } from './solana';
 import { tronFamily } from './tron';
 import { cosmosFamily, COSMOS_SPECS } from './cosmos';

@@ -113,7 +113,7 @@ export const SwapTab: React.FC<{ nav: Nav; notice?: React.ReactNode }> = ({ nav,
   const onCta = () => {
     if (!cta.enabled || !route || !from || !to) return;
     if (cta.kind === 'accept-price-impact') return setSwap({ ack: true });
-    nav.push('swapConfirm', { route, unlimited: settings.unlimitedAllowance, priceImpact: impact, severity });
+    nav.push('swapConfirm', { route, priceImpact: impact, severity });
   };
 
   const fromUsd = from && amount && from.priceUsd ? Number(amount) * from.priceUsd : route?.fromAmountUsd;

@@ -10,6 +10,15 @@ import { MSG, firstOf, hexToBytes, bytesToHex, issue, jget, trimUrl } from './ut
 interface Utxo { txid: string; vout: number; value: number }
 interface Ctx { utxos: Utxo[]; rates: Record<FeeTierId, number>; lockScript: Uint8Array; plans: Record<FeeTierId, { fee: bigint; max: bigint; error: number }> }
 const DUST_PLACEHOLDER = 1000;
+/**
+ * Provider audit UTXO-01: highest fee rate (smallest unit per vbyte) Harbour will sign, whatever the indexer says. EVM sends already
+ * have per-chain caps (audit M8). Bitcoin's real peaks stay below 1,000 sat/vB; Dogecoin's minimum relay fee alone is ~1,000 koinu/byte.
+ * A chain missing here gets the Bitcoin value.
+ */
+export const UTXO_MAX_FEE_RATE: Readonly<Record<string, number>> = Object.freeze({ bitcoin: 1_000, litecoin: 1_000, dash: 1_000, dogecoin: 100_000 });
+const maxRate = (chainId: string): number => UTXO_MAX_FEE_RATE[chainId] ?? UTXO_MAX_FEE_RATE.bitcoin;
+const FEE_TOO_HIGH = 'The network fee looks unusually high, so Harbour will not sign this. Try again later.';
+const FEE_OVER_AMOUNT = 'The network fee would be larger than the amount you are sending. Send a larger amount or try again later.';
 const endpoints = (c: ChainInfo) => (c.endpoints ?? []).map(trimUrl);
 
 /** Blockbook estimatefee returns coin-per-kB for a confirmation target; -1 means "no estimate" and is surfaced, never guessed. */
@@ -83,6 +92,8 @@ export const utxoFamily: SendFamily = {
     const bal = BigInt(total);
     if (p.amount > 0n && p.amount > bal) issues.push(issue('insufficient-funds', MSG.insufficientFunds, true));
     else if (p.amount > 0n && plans.average.error !== 0) issues.push(issue(p.amount < 546n ? 'dust' : 'insufficient-funds', p.amount < 546n ? MSG.dust : MSG.insufficientFunds, true));
+    if ((['slow', 'average', 'fast'] as FeeTierId[]).some((id) => !(rates[id] > 0) || rates[id] > maxRate(chain.id))) issues.push(issue('fee-too-high', FEE_TOO_HIGH, true));
+    else if (p.amount > 0n && !p.isMax && plans.average.error === 0 && plans.average.fee > p.amount) issues.push(issue('fee-too-high', FEE_OVER_AMOUNT, true));
     const tiers = (['slow', 'average', 'fast'] as FeeTierId[]).map((id) => ({ id, fee: plans[id].fee, max: plans[id].max, detail: `${rates[id]} sat/vB` }));
     return { tiers, defaultTier: 'average', feeSymbol: chain.symbol, feeDecimals: chain.decimals, nativeBalance: bal.toString(), assetBalance: bal.toString(), issues, ctx: { utxos, rates, lockScript: lock, plans } as Ctx };
   },
@@ -90,7 +101,11 @@ export const utxoFamily: SendFamily = {
     const c: Ctx = q.ctx; const { AnySigner, CoinType } = env.core; const coin = CoinType[p.chain.ct];
     const total = c.utxos.reduce((s, u) => s + u.value, 0);
     const max = !!p.isMax;
-    const { input } = planFor(env, p, c.utxos, c.lockScript, c.rates[tier], max ? total : Number(p.amount), max);
+    // UTXO-01: re-checked here, right before the key is used (the quote may be old or built elsewhere)
+    const rate = c.rates[tier];
+    if (!(rate > 0) || rate > maxRate(p.chain.id)) throw new SendError('fee-too-high', FEE_TOO_HIGH);
+    const { input, plan } = planFor(env, p, c.utxos, c.lockScript, rate, max ? total : Number(p.amount), max);
+    if (!max && Number(plan.error) === 0 && BigInt(plan.fee.toString()) > p.amount) throw new SendError('fee-too-high', FEE_OVER_AMOUNT);
     (input as any).privateKey = [key];
     const out = TW.Bitcoin.Proto.SigningOutput.decode(AnySigner.sign(TW.Bitcoin.Proto.SigningInput.encode(input).finish(), coin));
     if (out.error) { throw new SendError(p.amount < 546n ? 'dust' : 'insufficient-funds', p.amount < 546n ? MSG.dust : (out.errorMessage || MSG.insufficientFunds)); }

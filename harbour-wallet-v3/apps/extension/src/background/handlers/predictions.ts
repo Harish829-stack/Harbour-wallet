@@ -102,15 +102,20 @@ const predictionOrder: Handler = async (msg, ctx) => {
     const price = orderType === 'FOK' ? (side === 'BUY' ? b.bestAsk : b.bestBid) : Number(msg.price);
     if (!(price && price > 0 && price < 1)) return fail(orderType === 'FOK' ? 'No liquidity on that side of the book' : 'Enter a price between 0 and 1', 'no_liquidity');
     const order = PM.buildOrder({ maker: user, tokenId, side, price, size, tickSize: b.tickSize, builder: BUILDER_CODE });
-    const exchange = b.negRisk ? PM.EXCHANGES.negRisk : PM.EXCHANGES.ctf;
-    // approvals (one-time): collateral for buys, outcome shares for sells
+    // approvals (one-time): collateral for buys, outcome shares for sells. Provider audit PM-01: neg-risk markets also need them for the
+    // Neg Risk Adapter (the CLOB checks both). Spenders are pinned in core/predictions/polymarket.ts, never taken from an API answer.
+    const spenders: `0x${string}`[] = b.negRisk ? [PM.EXCHANGES.negRisk, PM.NEG_RISK_ADAPTER] : [PM.EXCHANGES.ctf];
     const plan: CallPlan[] = [];
     if (side === 'BUY') {
       const need = BigInt(order.makerAmount);
       if ((await read(PM.PUSD, erc20Abi, 'balanceOf', [user])) < need) return fail('Not enough pUSD. Wrap USDC.e first.', 'insufficient_funds');
-      if ((await read(PM.PUSD, erc20Abi, 'allowance', [user, exchange])) < need) plan.push({ to: PM.PUSD, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [exchange, maxUint256] }), value: 0n, label: 'Approve pUSD for Polymarket', gasFallback: 70_000n });
-    } else if (!(await read(PM.CTF, ctfAbi, 'isApprovedForAll', [user, exchange]))) {
-      plan.push({ to: PM.CTF, data: encodeFunctionData({ abi: ctfAbi, functionName: 'setApprovalForAll', args: [exchange, true] }), value: 0n, label: 'Approve outcome shares for Polymarket', gasFallback: 80_000n });
+      for (const spender of spenders) {
+        if ((await read(PM.PUSD, erc20Abi, 'allowance', [user, spender])) < need) plan.push({ to: PM.PUSD, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, maxUint256] }), value: 0n, label: spender === PM.NEG_RISK_ADAPTER ? 'Approve pUSD for Polymarket (neg-risk adapter)' : 'Approve pUSD for Polymarket', gasFallback: 70_000n });
+      }
+    } else {
+      for (const spender of spenders) {
+        if (!(await read(PM.CTF, ctfAbi, 'isApprovedForAll', [user, spender]))) plan.push({ to: PM.CTF, data: encodeFunctionData({ abi: ctfAbi, functionName: 'setApprovalForAll', args: [spender, true] }), value: 0n, label: spender === PM.NEG_RISK_ADAPTER ? 'Approve outcome shares for Polymarket (neg-risk adapter)' : 'Approve outcome shares for Polymarket', gasFallback: 80_000n });
+      }
     }
     if (msg.dryRun === true) return { ok: true, price: order.side === 0 ? Number(order.makerAmount) / Number(order.takerAmount) : Number(order.takerAmount) / Number(order.makerAmount), approvals: plan.length, cost: side === 'BUY' ? order.makerAmount : order.takerAmount };
     const keys = await openActiveKeys(ctx.core, ctx.vault, ctx.wallet);

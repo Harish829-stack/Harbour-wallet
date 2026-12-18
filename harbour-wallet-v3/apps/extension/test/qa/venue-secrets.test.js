@@ -27,7 +27,7 @@ const WORD = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 function rpc(body) {
   const one = (r) => { venue.rpc.push(r?.method);
     const sel = String(r?.params?.[0]?.data ?? r?.params?.[0]?.input ?? '').slice(0, 10);
-    const call = { '0x70a08231': WORD(10n ** 12n), '0xdd62ed3e': WORD(10n ** 30n), '0xe985e9c5': WORD(1) }[sel] ?? '0x';
+    const call = { '0x70a08231': WORD(10n ** 12n), '0xdd62ed3e': venue.noAllowance ? WORD(0) : WORD(10n ** 30n), '0xe985e9c5': venue.noAllowance ? WORD(0) : WORD(1) }[sel] ?? '0x';
     const res = { eth_chainId: '0x89', eth_blockNumber: '0x10', eth_getTransactionCount: '0x0', eth_estimateGas: '0x5208', eth_gasPrice: '0x3b9aca00', eth_maxPriorityFeePerGas: '0x3b9aca00', eth_getBalance: '0xde0b6b3a7640000', eth_call: call,
       eth_getBlockByNumber: { number: '0x10', baseFeePerGas: '0x3b9aca00', timestamp: '0x1', hash: '0x' + '11'.repeat(32), transactions: [] }, eth_feeHistory: { baseFeePerGas: ['0x3b9aca00', '0x3b9aca00'], gasUsedRatio: [0.5], oldestBlock: '0x1', reward: [['0x3b9aca00']] } }[r?.method];
     return { jsonrpc: '2.0', id: r?.id ?? 1, ...(res !== undefined ? { result: res } : { error: { code: -32601, message: 'not found' } }) }; };
@@ -56,7 +56,7 @@ function polymarket(u, init) {
   if (venue.mode === '429') return json({ error: 'Too Many Requests' }, 429);
   if (venue.mode === 'malformed') return new Response('<html>', { status: 200 });
   if (u.hostname === 'polymarket.com' && u.pathname === '/api/geoblock') return json({ blocked: venue.mode === 'geoblocked', country: 'QA' });
-  if (u.pathname === '/book') return json({ asks: [{ price: '0.55', size: '500' }], bids: [{ price: '0.45', size: '500' }], tick_size: '0.01', min_order_size: '5', neg_risk: false });
+  if (u.pathname === '/book') return json({ asks: [{ price: '0.55', size: '500' }], bids: [{ price: '0.45', size: '500' }], tick_size: '0.01', min_order_size: '5', neg_risk: venue.negRisk === true });
   if (u.pathname === '/auth/derive-api-key') return json({ apiKey: PM_KEY, secret: PM_SECRET, passphrase: PM_PASSPHRASE });
   if (u.pathname === '/order') return json({ success: true, orderID: '0xorder', status: 'matched' });
   if (u.hostname === 'gamma-api.polymarket.com') return json([]);
@@ -166,4 +166,17 @@ test('T-DEFI-017 (perps, predictions): venue 500 / 429 / malformed / rejection â
   }
   venue.mode = 'ok';
   for (const { type, r } of responses) assertNoVenueSecret(r, type);
+});
+
+test('provider audit PM-01: a neg-risk market also approves Polymarket\'s Neg Risk Adapter (pUSD for buys, outcome shares for sells); a plain market approves only its exchange', async () => {
+  flags({ predictions: true }); venue.mode = 'ok'; venue.noAllowance = true;
+  try {
+    venue.negRisk = false;
+    assert.equal((await call({ type: 'predictionOrder', tokenId: '123456', side: 'BUY', size: 10, orderType: 'FOK', dryRun: true })).approvals, 1);
+    venue.negRisk = true;
+    const buy = await call({ type: 'predictionOrder', tokenId: '123456', side: 'BUY', size: 10, orderType: 'FOK', dryRun: true });
+    assert.equal(buy.ok, true, JSON.stringify(buy)); assert.equal(buy.approvals, 2, 'Neg Risk Exchange + Neg Risk Adapter');
+    const sell = await call({ type: 'predictionOrder', tokenId: '123456', side: 'SELL', size: 10, orderType: 'FOK', dryRun: true });
+    assert.equal(sell.approvals, 2);
+  } finally { venue.noAllowance = false; venue.negRisk = false; }
 });
