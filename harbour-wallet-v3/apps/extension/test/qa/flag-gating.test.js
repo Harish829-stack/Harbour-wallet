@@ -10,6 +10,7 @@ const H = await harness(`
   import './background/index';
   export { store, actions } from './background/store';
   export { setKilledProviders } from './kit/failover';
+  export { venueEntries } from './core/harbour/policy';
 `);
 const { M, F } = H;
 const INTERNAL = { id: 'test', url: 'chrome-extension://test/src/popup/index.html' };
@@ -54,4 +55,18 @@ test('T-X-008: smart-account actions are refused without the smartAccounts flag,
   const st = await send({ type: 'smartAccountState', chainId: 11155111 });
   if (st?.ok) assert.equal(st.flagOn, false);
   assert.deepEqual(calls.filter((u) => /bundler|pimlico/i.test(u)), []);
+});
+
+test('the popup shows the Perps / Predictions entries exactly when the worker would serve them (no flash, no dead button)', async () => {
+  const cases = [[{}, []], [{ perps: false, predictions: false }, []], [{ perps: 'true', predictions: 1 }, []], [{ perps: true, predictions: true }, []],
+    [{ perps: true, predictions: true }, ['hyperliquid']], [{ perps: true, predictions: true }, ['polymarket']], [{ predictions: true }, []]];
+  assert.deepEqual(M.venueEntries(null), { perps: false, predictions: false }, 'hidden until the signed config is loaded');
+  for (const [flags, killed] of cases) {
+    setFlags(flags, killed);
+    const shown = M.venueEntries({ flags, killedProviders: killed });
+    const served = async (type) => { const r = await send({ type }); return !(r?.ok === false && (r.code === 'FEATURE_DISABLED' || /not enabled/i.test(r.error ?? ''))); };
+    assert.equal(shown.perps, await served('perpsMarkets'), `perps ${JSON.stringify(flags)} killed=${killed}`);
+    assert.equal(shown.predictions, await served('predictionMarkets'), `predictions ${JSON.stringify(flags)} killed=${killed}`);
+  }
+  setFlags({}, []);
 });
