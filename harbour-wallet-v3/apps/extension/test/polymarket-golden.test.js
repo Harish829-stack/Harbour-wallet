@@ -62,3 +62,18 @@ test('cross-check against @polymarket/clob-client-v2 (dev dependency, optional)'
     }
   } finally { Math.random = realRandom; Date.now = realNow; }
 });
+
+test('isUnreachable: DNS / connection failures are "unreachable"; HTTP answers and timeouts are not', () => {
+  const dns = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND polymarket.com'), { code: 'ENOTFOUND' }) });
+  assert.equal(pm.isUnreachable(dns), true);
+  assert.equal(pm.isUnreachable(new TypeError('Failed to fetch')), true); // Chrome's wording for a blocked / unresolvable host
+  assert.equal(pm.isUnreachable(Object.assign(new Error('Request failed (403)'), { status: 403 })), false);
+  assert.equal(pm.isUnreachable(Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })), false);
+  assert.equal(pm.isUnreachable(new Error('Bad outcome')), false);
+  assert.equal(pm.isUnreachable(undefined), false);
+});
+test('geoblock(): a network failure propagates (the worker turns it into "not available in your region"), an answer is read as is', async () => {
+  await assert.rejects(pm.geoblock(async () => { throw new TypeError('fetch failed'); }), (e) => pm.isUnreachable(e));
+  const g = await pm.geoblock(async () => new Response(JSON.stringify({ blocked: true, country: 'XX' }), { status: 200 }));
+  assert.deepEqual({ blocked: g.blocked, country: g.country }, { blocked: true, country: 'XX' });
+});
