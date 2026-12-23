@@ -45,6 +45,15 @@ export async function book(tokenId: string, f: F = fetch): Promise<Book> {
   const asks = side(b?.asks).sort((a, c) => a.price - c.price); const bids = side(b?.bids).sort((a, c) => c.price - a.price);
   return { version: b?.version, negRisk: b?.neg_risk === true, tickSize: Number(b?.tick_size ?? 0.01), minSize: Number(b?.min_order_size ?? 5), bestAsk: asks[0]?.price, bestBid: bids[0]?.price, asks: asks.slice(0, 10), bids: bids.slice(0, 10) };
 }
+/** True when Polymarket could not be reached at all (DNS / connection refused or reset), as opposed to an HTTP answer. Several
+ *  governments order internet providers to block Polymarket's domains (e.g. India since May 2026, under IT Act s.69A), so the
+ *  site simply does not resolve there: that is a "not available where you are" state, not a temporary error. Timeouts are not
+ *  counted (a slow network is not a block). */
+export function isUnreachable(e: unknown): boolean {
+  const x = e as any; if (!x || x.status != null || x.name === 'TimeoutError' || x.name === 'AbortError') return false;
+  const text = `${x.name ?? ''} ${x.message ?? ''} ${x.cause?.code ?? ''} ${x.cause?.message ?? ''} ${x.code ?? ''}`;
+  return x.name === 'TypeError' || /failed to fetch|fetch failed|networkerror|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ERR_NAME_NOT_RESOLVED/i.test(text);
+}
 /** Polymarket's own region check (it blocks some countries entirely). */
 export async function geoblock(f: F = fetch): Promise<{ blocked: boolean; country?: string; region?: string }> {
   const g = await j(f, 'https://polymarket.com/api/geoblock');

@@ -16,6 +16,7 @@ import { probeRpcChainId } from '../../core/networks';
 import { solanaRpcUrl, type SolanaNetwork } from '../../core/rpc';
 import { readTokens, sanitizeToken, upsertToken } from '../../core/customTokens';
 import { activeEntry } from '../walletState';
+import { readAllEvmAddresses } from './wallet';
 import { evmNetwork, evmNetworks } from './networks';
 import { makeRpc } from './rpc';
 import { createSigner } from './signer';
@@ -25,7 +26,6 @@ import { grantStore } from '../grants';
 import { flagOn as smartFlagOn, callsState, userOpStatus } from '../smartAccountService';
 import type { ViewDeps } from './view';
 import { ApprovalWindow } from './approvalWindow';
-import { loadSettings } from '../settingsService';
 import { siteRisk as phishingRisk } from '../../core/provider/phishing';
 import { WalletConnectBridge, WC_TAB, SESSIONS_KEY } from '../walletconnect/bridge';
 import { createKit, readProjectId } from '../walletconnect/kit';
@@ -88,14 +88,14 @@ let service: ProviderService | null = null;
 export function getProvider(): ProviderService {
   if (service) return service;
   service = new ProviderService({
-    perms, pending, signer: wrapSigner(), rpc: (c, m, p) => networksReady.then(() => rpc(c, m, p)), solRpc,
+    perms, pending, signer: wrapSigner(), rpc: (c, m, p, o) => networksReady.then(() => rpc(c, m, p, o)), solRpc,
     networks: { list: () => evmNetworks(), get: (id) => evmNetwork(id) },
     vaultStatus: async () => { await ensureCtx(); const v = ctxCache!.vault; return { hasVault: await v.exists(), unlocked: await v.isUnlocked() }; },
     openApproval: () => approvalWindow.open(), closeApprovalIfIdle: () => approvalWindow.closeIfIdle(),
     deliver, emit, wc: wc.host, multi: multiBackend,
     smart: { available: smartFlagOn, state: callsState, status: userOpStatus, bundles: callBundles, grants: { list: grantStore.list, put: grantStore.put } },
     siteRisk: async (origin) => (await phishingRisk(origin, kvSession)).level,
-    ethSignEnabled: async () => (await loadSettings()).developerSettings.isEthSignEnabled === true,
+    ownEvmAddresses: async () => { await ensureCtx(); return readAllEvmAddresses(ctxCache!.vault); },
     probeChainId: async (url) => { const r = await probeRpcChainId(url, fetch, { fromSite: true }); if (!r.ok) throw new Error(r.error); return r.chainId; },
     saveCustomNetwork: async (n) => {
       // After a service-worker restart the stored list may not be loaded yet; saving before that would overwrite it with a one-item list.

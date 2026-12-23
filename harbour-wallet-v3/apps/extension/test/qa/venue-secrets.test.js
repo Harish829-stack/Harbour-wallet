@@ -52,6 +52,7 @@ function hyperliquid(path, body) {
 }
 function polymarket(u, init) {
   venue.pm.push({ path: u.pathname, method: init?.method ?? 'GET', headers: init?.headers ?? {} });
+  if (venue.mode === 'unreachable') throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gamma-api.polymarket.com'), { code: 'ENOTFOUND' }) });
   if (venue.mode === '500') return json({ error: 'boom' }, 500);
   if (venue.mode === '429') return json({ error: 'Too Many Requests' }, 429);
   if (venue.mode === 'malformed') return new Response('<html>', { status: 200 });
@@ -179,4 +180,20 @@ test('provider audit PM-01: a neg-risk market also approves Polymarket\'s Neg Ri
     const sell = await call({ type: 'predictionOrder', tokenId: '123456', side: 'SELL', size: 10, orderType: 'FOK', dryRun: true });
     assert.equal(sell.approvals, 2);
   } finally { venue.noAllowance = false; venue.negRisk = false; }
+});
+
+test('provider audit: Polymarket unreachable from the network (government DNS block, e.g. India) → a clear "not available in your region" answer, never a raw network error, nothing signed', async () => {
+  flags({ predictions: true }); venue.mode = 'unreachable';
+  try {
+    const rpc0 = venue.rpc.filter((m) => m === 'eth_sendRawTransaction').length; const pm0 = venue.pm.length;
+    for (const m of [{ type: 'predictionMarkets' }, { type: 'predictionMarket', id: 'abc' }, { type: 'predictionPortfolio' }]) {
+      const r = await call(m);
+      assert.equal(r.ok, false, m.type); assert.equal(r.code, 'region_unavailable', `${m.type}: ${JSON.stringify(r)}`);
+      assert.match(r.error, /aren’t available where you are/); assert.doesNotMatch(r.error, /fetch failed|ENOTFOUND|TypeError|https?:/i);
+    }
+    const o = await call({ type: 'predictionOrder', tokenId: '123456', side: 'BUY', size: 10, orderType: 'FOK' });
+    assert.equal(o.ok, false, 'no order while Polymarket is unreachable');
+    assert.equal(venue.rpc.filter((m) => m === 'eth_sendRawTransaction').length, rpc0, 'nothing broadcast');
+    assert.equal(venue.pm.slice(pm0).filter((x) => x.method === 'POST').length, 0, 'nothing posted to Polymarket');
+  } finally { venue.mode = 'ok'; }
 });

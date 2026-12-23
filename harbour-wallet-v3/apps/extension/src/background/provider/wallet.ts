@@ -26,6 +26,13 @@ export async function readAccountOf(vault: VaultService, walletId: string, index
   return { index, derivationIndex: a.derivationIndex, name: a.name || `Account ${index + 1}`, evm: evmOf(a.addresses), solana: a.addresses?.solana, multi: multiOf(a.addresses), ...(isHardwareWallet(w) ? { hardware: true } : {}) };
 }
 
+/** Every EVM address of every wallet in the vault (requires an unlocked vault). Used to refuse typed data that would grant a site
+ *  authority over any of the user's accounts, not only the connected one (adversarial review C-01). */
+export async function readAllEvmAddresses(vault: VaultService): Promise<string[]> {
+  const st: any = await vault.getState(); const out = new Set<string>();
+  for (const w of Object.values(st?.wallets ?? {})) for (const a of ensureAccounts(w)) { const e = evmOf(a.addresses); if (e) out.add(e.toLowerCase()); }
+  return [...out];
+}
 export interface ConnKeys { evmPrivateKey(): Uint8Array; solanaKey(): { key: any; address: string }; chainKey(chain: string): { key: any; address: string }; dispose(): void }
 export interface ConnRef { walletId: string; accountIndex: number; evmAddress?: string; solanaAddress?: string; others?: Record<string, { address: string; publicKey: string }> }
 export async function openConnectionKeys(core: any, vault: VaultService, wallet: WalletService, conn: ConnRef): Promise<ConnKeys> {

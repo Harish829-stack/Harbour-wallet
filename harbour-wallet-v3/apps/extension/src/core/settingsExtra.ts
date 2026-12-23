@@ -23,11 +23,10 @@ export const shortAddress = (a: string, head = 6, tail = 4): string => (a && a.l
 
 // ---------- developer settings ----------
 export interface DeveloperRow { key: string; label: string; sub?: string }
-export const DEVELOPER_FLAGS: Array<DeveloperRow & { key: 'isCustomNonceEnabled' | 'isAdvancedGasControlsEnabled' | 'isAdvancedTransactionDataEnabled' | 'isEthSignEnabled' }> = [
+export const DEVELOPER_FLAGS: Array<DeveloperRow & { key: 'isCustomNonceEnabled' | 'isAdvancedGasControlsEnabled' | 'isAdvancedTransactionDataEnabled' }> = [
   { key: 'isCustomNonceEnabled', label: 'Customize transaction nonce', sub: 'Adds a nonce field to the send review screen.' },
   { key: 'isAdvancedGasControlsEnabled', label: 'Advanced gas controls', sub: 'Edit gas price and limit before sending.' },
   { key: 'isAdvancedTransactionDataEnabled', label: 'Advanced transaction data', sub: 'Show the raw call data of a transaction.' },
-  { key: 'isEthSignEnabled', label: 'Allow eth_sign requests', sub: 'Unsafe: lets a site ask you to sign an arbitrary hash.' },
 ];
 /** Testnets are "on" when every testnet chain is visible on Home (not in the hidden list). */
 export const testnetsEnabled = (hidden: readonly string[], testnetIds: readonly string[]): boolean => testnetIds.length > 0 && testnetIds.every((id) => !hidden.includes(id));

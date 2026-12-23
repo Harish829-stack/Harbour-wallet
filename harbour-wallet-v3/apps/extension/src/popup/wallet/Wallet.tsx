@@ -11,7 +11,7 @@ import { SwapTab } from './swap/SwapTab';
 import { EarnTab } from './features/earn';
 import { TestnetDefiTab } from './defi/TestnetDefiTab';
 import { testnetDefiEnabled, BASE_SEPOLIA, SEPOLIA } from '../../integrations/testnet-defi/config';
-import { featureEnabled } from '../../core/harbour/policy';
+import { featureEnabled, venueEntries } from '../../core/harbour/policy';
 import { allAssets, usd } from './data';
 import { syncNetworks } from './networkStore';
 import { useTokenItems, refreshTokens, tokenColor } from './tokensStore';
@@ -324,9 +324,10 @@ const TrendingTab: React.FC<{ nav: Nav }> = ({ nav }) => {
     bg({ type: 'getTrending', categoryId: mode.clientSort ? 'trending' : mode.id, networkCoinId: net?.coinId }).then((r) => { if (!cancel) setData(r?.ok ? (r.list ?? []) : []); }).catch(() => { if (!cancel) setData([]); });
     return () => { cancel = true; };
   }, [net, mode]);
-  // Perps / predictions entry points: on by default (build flag); a signed remote-config flag set to false switches them off
-  const [flags, setFlags] = useState<Record<string, boolean>>({ perps: featureEnabled('perps'), predictions: featureEnabled('predictions') });
-  useEffect(() => { bg({ type: 'getRemoteConfig' }).then((r) => { if (r?.ok) setFlags({ ...(r.flags ?? {}), perps: featureEnabled('perps') && r.flags?.perps !== false, predictions: featureEnabled('predictions') && r.flags?.predictions !== false }); }).catch(() => {}); }, []);
+  // Perps / predictions entry points: hidden until the signed remote config turns them on (same rule as the background gates, see
+  // venueEntries), so there is no flash of a button the worker would refuse and no dead button when the config cannot be loaded.
+  const [flags, setFlags] = useState<Record<string, boolean>>(() => venueEntries(null));
+  useEffect(() => { bg({ type: 'getRemoteConfig' }).then((r) => { if (r?.ok) setFlags({ ...(r.flags ?? {}), ...venueEntries(r) }); }).catch(() => {}); }, []);
   // Networks ordered by DeFi TVL (DefiLlama) when available, so the busiest networks come first in the filter
   const [tvl, setTvl] = useState<Record<string, number>>({});
   useEffect(() => { bg({ type: 'getTrendingNetworks' }).then((r) => { if (r?.ok) setTvl(Object.fromEntries((r.list ?? []).map((n: any) => [n.chainId, n.tvl]))); }).catch(() => {}); }, []);

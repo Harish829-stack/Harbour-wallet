@@ -14,11 +14,18 @@ const input: React.CSSProperties = { flex: 1, minWidth: 0, border: 'none', backg
 const sub: React.CSSProperties = { fontSize: 12, color: T.sub };
 const pnl = (n: number) => (n > 0 ? 'var(--hb-success, #2ea36d)' : n < 0 ? T.error : T.sub);
 function useLoad<X>(fn: () => Promise<X>, deps: unknown[]) {
-  const [s, setS] = useState<{ data: X | null; err: string; loading: boolean }>({ data: null, err: '', loading: true });
-  const load = useCallback(() => { setS((p) => ({ ...p, loading: true, err: '' })); fn().then((data) => setS({ data, err: '', loading: false })).catch((e) => setS({ data: null, err: String(e?.message ?? e), loading: false })); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  const [s, setS] = useState<{ data: X | null; err: string; code: string; loading: boolean }>({ data: null, err: '', code: '', loading: true });
+  const load = useCallback(() => { setS((p) => ({ ...p, loading: true, err: '', code: '' })); fn().then((data) => setS({ data, err: '', code: '', loading: false })).catch((e) => setS({ data: null, err: String(e?.message ?? e), code: String(e?.code ?? ''), loading: false })); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(load, [load]); return { ...s, reload: load };
 }
-const must = async (p: Promise<any>) => { const r = await p; if (!r?.ok) throw new Error(r?.error ?? 'Request failed'); return r; };
+const must = async (p: Promise<any>) => { const r = await p; if (!r?.ok) throw Object.assign(new Error(r?.error ?? 'Request failed'), { code: r?.code }); return r; };
+/** Polymarket cannot be reached from this network (blocked by the government / internet provider in some countries). */
+const RegionUnavailable: React.FC<{ onRetry: () => void }> = ({ onRetry }) => (
+  <Empty icon="globe" title="Predictions aren’t available in your region" sub="Polymarket can’t be reached from your network. Some countries block it, so Harbour can’t show markets or place trades here. Nothing was sent.">
+    <Btn style={{ marginTop: 16 }} onClick={onRetry}>Try again</Btn>
+  </Empty>
+);
+const regionOff = (...loads: Array<{ code: string }>) => loads.some((l) => l.code === 'region_unavailable');
 
 const PredictionsHome: React.FC<Ctx> = (c) => {
   const [tab, setTab] = useState<'markets' | 'portfolio'>('markets'); const [q, setQ] = useState('');
@@ -28,6 +35,7 @@ const PredictionsHome: React.FC<Ctx> = (c) => {
   const doWrap = async () => { setBusy(true); setMsg(''); const r = await c.bg({ type: 'predictionWrap', amount: String(Math.round(Number(wrap) * 1e6)) }).catch((e) => ({ ok: false, error: String(e?.message ?? e) })); setBusy(false); setMsg(r?.ok ? 'pUSD ready to trade' : r?.error ?? 'Failed'); if (r?.ok) pf.reload(); };
   return (
     <Screen title="Predictions" onBack={c.nav.pop}>
+      {regionOff(mk, pf) ? <RegionUnavailable onRetry={() => { mk.reload(); pf.reload(); }} /> : <>
       {mk.data?.tradingBlocked && <Notice>Polymarket does not allow trading from your region{mk.data.country ? ` (${mk.data.country})` : ''}. You can still browse markets.</Notice>}
       <InkTabs tabs={['markets', 'portfolio'] as const} value={tab} onChange={setTab} label={(t) => (t === 'markets' ? 'Markets' : 'Portfolio')} pad="8px 0" gap={20} style={{ marginBottom: 12 }} />
       {tab === 'markets' ? <>
@@ -53,6 +61,7 @@ const PredictionsHome: React.FC<Ctx> = (c) => {
           <Row key={`${a.tx}-${i}`} left={<div style={{ width: 4 }} />} title={<span style={{ whiteSpace: 'normal' }}>{a.title}</span>} sub={`${a.type} ${a.side} ${a.outcome} · ${new Date(a.time).toLocaleDateString()}`} right={usd(a.usd)} />
         ))}</>}
       </>}
+      </>}
     </Screen>
   );
 };
@@ -72,7 +81,7 @@ const PredictionMarket: React.FC<Ctx> = (c) => {
   const pill = (on: boolean): React.CSSProperties => ({ flex: 1, padding: '9px 0', borderRadius: 999, border: 'none', cursor: 'pointer', fontWeight: 800, background: on ? T.accent : T.bgAlt, color: on ? 'var(--hb-on-brand)' : T.text });
   return (
     <Screen title="Market" onBack={c.nav.pop}>
-      {d.loading && !d.data ? <Spinner /> : d.err ? <Notice tone="error" action={{ label: 'Retry', onClick: d.reload }}>{d.err}</Notice> : m && <>
+      {regionOff(d) ? <RegionUnavailable onRetry={d.reload} /> : d.loading && !d.data ? <Spinner /> : d.err ? <Notice tone="error" action={{ label: 'Retry', onClick: d.reload }}>{d.err}</Notice> : m && <>
         <div style={{ fontWeight: 800, fontSize: 16, lineHeight: 1.35, marginBottom: 10 }}>{m.question}</div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>{m.outcomes.map((o: string, i: number) => <button key={o} type="button" style={pill(pick === i)} onClick={() => setPick(i)}>{o} {cents(d.data.books?.[i]?.bestAsk ?? m.prices[i])}</button>)}</div>
         {d.data.tradingBlocked ? <Notice>Trading is not available in your region.</Notice> : book?.version === 'v2' ? <Notice>This market trades on Polymarket's V2 book. Harbour can't trade it yet; use polymarket.com.</Notice> : <>

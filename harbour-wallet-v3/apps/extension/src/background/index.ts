@@ -46,11 +46,20 @@ browser.runtime.onInstalled.addListener((d) => {
 });
 // Auto-lock: the alarm fires `lockTimeInMinutes` after the last activity ping; it drops the session keys.
 // Unlock keys live in storage.session: pin it to trusted extension contexts so content scripts can never read it, even if the default changes.
-try { void (chrome.storage.session as any).setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }); } catch { /* older Chrome */ }
+// I-01 (adversarial review 2026-12-22): both calls used to swallow every failure, so a browser that refused them left the storage open to
+// content scripts with no trace. A refusal is now logged as a security event (the keys themselves are in IndexedDB either way, PT-11).
+const restrictArea = (area: 'session' | 'local') => {
+  try {
+    const f = (chrome.storage[area] as any)?.setAccessLevel;
+    if (typeof f !== 'function') { logError(`security: storage.${area}.setAccessLevel is unavailable; content scripts may reach storage.${area}`, null); return; }
+    void Promise.resolve(f.call(chrome.storage[area], { accessLevel: 'TRUSTED_CONTEXTS' })).catch((e: unknown) => logError(`security: storage.${area} could not be restricted to extension pages`, e));
+  } catch (e) { logError(`security: storage.${area} could not be restricted to extension pages`, e); }
+};
+restrictArea('session');
 // A4: storage.local defaults to TRUSTED_AND_UNTRUSTED_CONTEXTS, so a content script (a compromised page context's bridge) could read or rewrite
 // the settings, permissions, pending-approval queue and vault metadata kept there. Pin it to extension pages and the worker only. Nothing in
 // content.ts / inpage touches storage (they talk to the worker by message), so this removes an attack surface and costs no feature.
-try { void Promise.resolve((chrome.storage.local as any).setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })).catch(() => {}); } catch { /* older Chrome */ }
+restrictArea('local');
 browser.alarms.create(CONFIG_ALARM, { periodInMinutes: 360 });
 browser.alarms.onAlarm.addListener(async (a) => {
   if (a.name === CONFIG_ALARM) { void applyRemoteConfig(); void syncRemotePush(vaultState); void syncAddresses(vaultState); return; }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { T } from '../theme';
 import { Btn } from './ui';
-import { Biometrics, isUserCancel } from '../../core/passkey';
+import { Biometrics, isUserCancel, workerChallenge } from '../../core/passkey';
 import { isPopupContext, loadPasskeyStatus, openInTab, useBiometricAvailability, type PasskeyStatus } from '../biometricsUi';
 import { useSecretField } from '../secureField';
 
@@ -27,8 +27,8 @@ export const RevealGate: React.FC<{ bg: (m: any) => Promise<any>; walletId?: str
     if (await isPopupContext()) { await openInTab(purpose === 'addWallet' ? `?reauth=add&then=${then}` : `?reveal=1${walletId ? `&wallet=${encodeURIComponent(walletId)}` : ''}`); window.close(); return; }
     setBusy(true); setErr('');
     try {
-      const { secret } = await new Biometrics().login(pk.credentialId);
-      const r = await bg({ type: 'revealAuth', method: 'passkey', secret, purpose, ...(walletId ? { walletId } : {}) });
+      const { secret, proof } = await new Biometrics().login(pk.credentialId, await workerChallenge(bg));
+      const r = await bg({ type: 'revealAuth', method: 'passkey', secret, proof, purpose, ...(walletId ? { walletId } : {}) });
       if (r?.ok) onGranted(); else setErr(r?.error || 'Verification failed');
     } catch (e: any) { if (!isUserCancel(e)) setErr(e?.message || 'Biometrics failed'); }
     setBusy(false);

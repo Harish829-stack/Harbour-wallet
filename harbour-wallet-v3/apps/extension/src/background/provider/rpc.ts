@@ -4,9 +4,14 @@
 // eth_chainId / eth_blockNumber / multicall dozens of times, and the wallet's own balances and sends share the same API quota.
 import { ERR, ProviderError } from '../../core/provider/errors';
 import { evmNetwork } from './networks';
+import { HB_API_URL } from '../../core/harbour/config';
 
 let nextId = 1;
-export type RpcCall = (chainId: number, method: string, params?: unknown[]) => Promise<any>;
+/** `publicOnly`: answer from the network's public endpoints only, never through the Harbour API (which is signed with this device's key and
+ *  shares its quota with the wallet's own balance, nonce and fee reads). Used for sites that are not connected (adversarial review L-04). */
+export interface RpcOpts { publicOnly?: boolean }
+export type RpcCall = (chainId: number, method: string, params?: unknown[], opts?: RpcOpts) => Promise<any>;
+const isHarbourUrl = (u: string): boolean => !!HB_API_URL && u.startsWith(HB_API_URL);
 
 const isBlockTag = (v: unknown) => typeof v === 'string' && /^(latest|pending|safe|finalized|earliest)$/.test(v);
 const isHexNumber = (v: unknown) => typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) && v.length <= 18;
@@ -60,8 +65,9 @@ function once(f: typeof fetch, urls: string[], method: string, params: unknown[]
 
 export function makeRpc(f: typeof fetch = ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, timeoutMs = 12_000, now: () => number = Date.now): RpcCall {
   const cache = new Map<string, Entry>(); const inflight = new Map<string, Promise<any>>();
-  const run = async (chainId: number, method: string, params: unknown[]): Promise<any> => {
-    const net = evmNetwork(chainId);
+  const run = async (chainId: number, method: string, params: unknown[], publicOnly = false): Promise<any> => {
+    const found = evmNetwork(chainId);
+    const net = found && publicOnly ? { ...found, rpcs: [...found.rpcs, ...(found.fallbackRpcs ?? [])].filter((u) => !isHarbourUrl(u)), fallbackRpcs: [] } : found;
     if (!net || !net.rpcs.length) throw new ProviderError(ERR.CHAIN_DISCONNECTED, 'No RPC endpoint is available for this network.');
     let r: any = await once(f, net.rpcs, method, params, timeoutMs);
     if (r && r.ok) return r.result;
@@ -74,13 +80,14 @@ export function makeRpc(f: typeof fetch = ((input: RequestInfo | URL, init?: Req
     }
     throw last ?? new ProviderError(ERR.INTERNAL, 'RPC unavailable.');
   };
-  return async (chainId, method, params = []) => {
+  return async (chainId, method, params = [], opts) => {
+    const publicOnly = opts?.publicOnly === true;
     const ttl = cacheTtlSeconds(method, params);
-    if (!ttl) return run(chainId, method, params);
+    if (!ttl) return run(chainId, method, params, publicOnly);
     const key = `${chainId}|${method}|${JSON.stringify(params)}`;
     const hit = cache.get(key); if (hit && hit.exp > now()) return hit.value;
-    const pending = inflight.get(key); if (pending) return pending;
-    const p = run(chainId, method, params).then((value) => {
+    const pending = inflight.get(key); if (pending) return pending; // a cached / shared answer is the same data whichever route fetched it
+    const p = run(chainId, method, params, publicOnly).then((value) => {
       // an empty receipt only means "not mined yet": do not keep it
       if (!(method === 'eth_getTransactionReceipt' && value == null)) {
         if (cache.size >= MAX_ENTRIES) { const first = cache.keys().next().value; if (first !== undefined) cache.delete(first); }

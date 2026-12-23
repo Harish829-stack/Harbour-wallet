@@ -141,7 +141,7 @@ export const SecurityScreen: React.FC<Ctx> = (c) => {
         <NavRow icon="wallet" label="Move assets between wallets" onClick={() => c.nav.push('migrationSelectSource')} testid="security-migration" />
         <NavRow icon="shield" label="Token approvals" onClick={() => c.nav.push('tokenApprovals')} testid="security-approvals" />
         {pk?.enabled && pk.isPasswordGenerated && <NavRow icon="lock" label="Add a password" value="Recommended" onClick={() => { void addPassword(); }} testid="security-add-password" />}
-        {bio.available && pk && <SwitchRow icon="shield" label={`Unlock with ${bio.name}`} sub={pk.enabled ? 'On. Your password still works as a fallback.' : 'Use your device biometrics instead of typing your password.'} on={pk.enabled} onToggle={toggle} testid="security-biometrics" />}
+        {bio.available && pk && <SwitchRow icon="shield" label={`Unlock with ${bio.name}`} sub={pk.enabled ? (pk.needsReenrol ? `On for unlocking only. Turn it off and on again so ${bio.name} can also confirm reveals and site requests.` : 'On. Your password still works as a fallback.') : 'Use your device biometrics instead of typing your password.'} on={pk.enabled} onToggle={toggle} testid="security-biometrics" />}
       </Group>
       <ErrorLine msg={err} />
       <Note>{`Harbour locks itself after ${autoLockLabel(settings.lockTimeInMinutes)} without activity and asks to unlock again.`}</Note>

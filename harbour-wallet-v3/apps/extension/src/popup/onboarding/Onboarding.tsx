@@ -4,7 +4,7 @@ import { bg } from '../api';
 import { validatePassword } from '../../core/passwordPolicy';
 import { Brand, PasswordField } from '../design/components';
 import { ChevronRight, ChevronLeft, Eye, LockKeyhole, Wallet, QrCode, Smartphone, ArrowUpRight, Usb, KeyRound, Fingerprint, Plus, Download, CheckCircle2 } from 'lucide-react';
-import { registerBiometrics, useBiometricAvailability, BiometricEnroll, type EnrollStage } from '../biometricsUi';
+import { registerBiometrics, useBiometricAvailability, BiometricEnroll, type EnrollStage, type Enrolment } from '../biometricsUi';
 import { isUserCancel } from '../../core/passkey';
 import { validateWalletName, MAX_WALLETS, type PkNetworkOption } from '../../core/importKey';
 import { useSecretField } from '../secureField';
@@ -186,7 +186,7 @@ export function Onboarding() {
   };
   const nextAfterAuth = (f: Flow) => go(f === 'qr' ? 'qr-mobile' : 'sources');
   const complete = () => { resetPasswordFields(); clearSecret(); setCode(''); setQrStageId(''); setSolana([]); setPendingId(''); setStep('completed'); };
-  async function createFirstWallet(auth: { password: string; passkey?: { secret: string; credentialId: string } }) {
+  async function createFirstWallet(auth: { password: string; passkey?: Enrolment }) {
     setBusy(true); setError('');
     try {
       const result = await bg({ type: 'createWallet', ...auth, name: name || 'Main wallet 1', newlyGenerated: true });
@@ -196,7 +196,7 @@ export function Onboarding() {
     finally { setBusy(false); }
   }
   // Import / QR flows: the worker creates the (empty) vault now, so the password is not held here until the import finishes.
-  async function secureVault(auth: { password: string; passkey?: { secret: string; credentialId: string } }) {
+  async function secureVault(auth: { password: string; passkey?: Enrolment }) {
     setBusy(true); setError('');
     try {
       const r = await bg({ type: 'onboardingSecure', ...auth });
@@ -214,10 +214,10 @@ export function Onboarding() {
   // The wallet always gets the password the user chose; biometrics are an optional addition sealed on top of it, so either one unlocks.
   async function submitPassword(event: React.FormEvent) {
     event.preventDefault(); if (busy || bioStage !== 'idle' || !pwMeta.policy.valid || !pwMeta.match) return;
-    let passkey: { secret: string; credentialId: string } | undefined;
+    let passkey: Enrolment | undefined;
     if (bio.available && useBio) {
       setError('');
-      try { passkey = await registerBiometrics(setBioStage); }
+      try { passkey = await registerBiometrics(setBioStage, bg); }
       catch (cause) { setError(isUserCancel(cause) ? `${bio.name} setup was cancelled. Try again, or turn it off to continue with your password only.` : cause instanceof Error ? cause.message : 'Biometrics failed'); return; }
       finally { setBioStage('idle'); }
     }

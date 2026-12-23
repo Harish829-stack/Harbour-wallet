@@ -160,10 +160,13 @@ test('T-MSG-007: grant-gated messages refuse without a fresh grant (unlocked)', 
   }
   // setSettings that weakens security also needs the manage grant
   restore(UNLOCKED); delete F.session.data['wallet:manageGrant'];
-  for (const settings of [{ lockTimeInMinutes: 60 }, { developerSettings: { isEthSignEnabled: true } }]) {
+  for (const settings of [{ lockTimeInMinutes: 60 }]) {
     const weaken = await send({ type: 'setSettings', patch: settings });
     assert.equal(weaken.error, 'AUTH_REQUIRED', JSON.stringify(weaken));
   }
+  // M-01 (adversarial review 2026-12-22): eth_sign was removed, so the old toggle is a no-op rather than a weakening
+  const ethSign = await send({ type: 'setSettings', patch: { developerSettings: { isEthSignEnabled: true } } });
+  assert.equal(ethSign.ok, true); assert.equal(ethSign.settings.developerSettings.isEthSignEnabled, false);
   assert.equal((await send({ type: 'setSettings', patch: { lockTimeInMinutes: 5 } })).ok, true, 'strengthening needs no grant');
 });
 

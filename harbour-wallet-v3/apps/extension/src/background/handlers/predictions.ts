@@ -26,13 +26,24 @@ const off = fail('Predictions are not enabled', 'FEATURE_DISABLED');
 const ctfAbi = parseAbi(['function isApprovedForAll(address owner, address operator) view returns (bool)', 'function setApprovalForAll(address operator, bool approved)']);
 const onrampAbi = parseAbi(['function wrap(address _asset, address _to, uint256 _amount)']);
 
-let geo: { at: number; v: { blocked: boolean; country?: string; region?: string } } | null = null;
-async function gate(): Promise<{ on: boolean; blocked: boolean; country?: string }> {
+// Region state, cached: Polymarket's own answer for 10 minutes; an unknown or unreachable answer for 1 minute only, so a network blip
+// recovers quickly. Unknown region = no trading. `unreachable` = Polymarket's domains cannot be reached at all from this network
+// (typically a government block at the internet provider), so the whole feature is unavailable here, browsing included.
+let geo: { at: number; ttl: number; v: { blocked: boolean; country?: string; region?: string; unreachable?: boolean } } | null = null;
+async function gate(): Promise<{ on: boolean; blocked: boolean; country?: string; unreachable?: boolean }> {
   let on = false; try { on = (await getStore()).store.getState().sdkFeatureSlice.flags.predictions === true && !isKilled('polymarket'); } catch { /* off */ }
   if (!on) return { on, blocked: true };
-  if (!geo || Date.now() - geo.at > 10 * 60_000) { try { geo = { at: Date.now(), v: await PM.geoblock() }; } catch { geo = { at: Date.now(), v: { blocked: true } }; } } // unknown region = no trading
-  return { on, blocked: geo.v.blocked, country: geo.v.country };
+  if (!geo || Date.now() - geo.at > geo.ttl) {
+    try { geo = { at: Date.now(), ttl: 10 * 60_000, v: await PM.geoblock() }; }
+    catch (e) { geo = { at: Date.now(), ttl: 60_000, v: { blocked: true, unreachable: PM.isUnreachable(e) } }; }
+  }
+  return { on, blocked: geo.v.blocked, country: geo.v.country, unreachable: geo.v.unreachable === true };
 }
+/** Shown instead of a raw network error when Polymarket cannot be reached at all from this network. */
+export const REGION_UNAVAILABLE = 'Polymarket can’t be reached from your network. It is blocked in some countries, so Predictions aren’t available where you are.';
+const regionOff = () => fail(REGION_UNAVAILABLE, 'region_unavailable');
+const venueErr = (e: unknown) => (PM.isUnreachable(e) ? regionOff() : errOf(e));
+const tradeGate = (g: { blocked: boolean; unreachable?: boolean }) => (g.unreachable ? regionOff() : g.blocked ? fail('Trading on Polymarket is not available in your region', 'geoblocked') : null);
 async function who(ctx: HandlerCtx) {
   const info = await activeInfo(ctx); if (!info) throw Object.assign(new Error('No wallet found'), { code: 'no_wallet' });
   const user = info.addresses.ethereum; if (!user) throw Object.assign(new Error('This wallet has no EVM account'), { code: 'no_address' });
@@ -56,28 +67,28 @@ async function creds(ctx: HandlerCtx, scope: string, user: string): Promise<PM.C
 }
 
 const predictionMarkets: Handler = async (msg) => {
-  const g = await gate(); if (!g.on) return off;
-  try { return { ok: true, markets: await PM.markets(fetch, 30, typeof msg.q === 'string' ? msg.q.slice(0, 60) : undefined), tradingBlocked: g.blocked, country: g.country }; } catch (e) { return errOf(e); }
+  const g = await gate(); if (!g.on) return off; if (g.unreachable) return regionOff();
+  try { return { ok: true, markets: await PM.markets(fetch, 30, typeof msg.q === 'string' ? msg.q.slice(0, 60) : undefined), tradingBlocked: g.blocked, country: g.country }; } catch (e) { return venueErr(e); }
 };
 const predictionMarket: Handler = async (msg) => {
-  const g = await gate(); if (!g.on) return off;
+  const g = await gate(); if (!g.on) return off; if (g.unreachable) return regionOff();
   try {
     const m = await PM.market(String(msg.id ?? ''));
     const books = await Promise.all(m.tokenIds.map((t) => PM.book(t).catch(() => null)));
     return { ok: true, market: m, books, tradingBlocked: g.blocked, builder: !!BUILDER_CODE };
-  } catch (e) { return errOf(e); }
+  } catch (e) { return venueErr(e); }
 };
 const predictionPortfolio: Handler = async (_m, ctx) => {
-  const g = await gate(); if (!g.on) return off;
+  const g = await gate(); if (!g.on) return off; if (g.unreachable) return regionOff();
   try {
     const { user } = await who(ctx);
     const [pos, act, pusd, usdce] = await Promise.all([PM.positions(user), PM.activity(user).catch(() => []), read(PM.PUSD, erc20Abi, 'balanceOf', [user]).catch(() => null), read(PM.USDCE, erc20Abi, 'balanceOf', [user]).catch(() => null)]);
     return { ok: true, user, positions: pos, activity: act, pusd: pusd?.toString() ?? null, usdce: usdce?.toString() ?? null, tradingBlocked: g.blocked };
-  } catch (e) { return errOf(e); }
+  } catch (e) { return venueErr(e); }
 };
 /** Wrap USDC.e into pUSD (approve the onramp, then wrap): Polymarket's V2 collateral. */
 const predictionWrap: Handler = async (msg, ctx) => {
-  const g = await gate(); if (!g.on) return off; if (g.blocked) return fail('Trading on Polymarket is not available in your region', 'geoblocked');
+  const g = await gate(); if (!g.on) return off; const refused = tradeGate(g); if (refused) return refused;
   try {
     const { user } = await who(ctx); const amount = BigInt(String(msg.amount ?? '0')); if (amount <= 0n) return fail('Enter an amount', 'bad_amount');
     if ((await read(PM.USDCE, erc20Abi, 'balanceOf', [user])) < amount) return fail('Not enough USDC.e on Polygon', 'insufficient_funds');
@@ -91,7 +102,7 @@ const predictionWrap: Handler = async (msg, ctx) => {
 };
 /** Place an order on a CTF book: BUY spends pUSD (exchange allowance), SELL sells outcome shares (CTF operator approval). */
 const predictionOrder: Handler = async (msg, ctx) => {
-  const g = await gate(); if (!g.on) return off; if (g.blocked) return fail('Trading on Polymarket is not available in your region', 'geoblocked');
+  const g = await gate(); if (!g.on) return off; const refused = tradeGate(g); if (refused) return refused;
   try {
     const { user, scope } = await who(ctx);
     const tokenId = String(msg.tokenId ?? ''); if (!/^\d{1,80}$/.test(tokenId)) return fail('Bad outcome', 'bad_request');

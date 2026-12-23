@@ -57,11 +57,11 @@ test('errors: sanitizeResult touches only string error fields, recursively throu
 
 // ---------------------------------------------------------------- passkey.ts
 const fakeCreds = () => { const calls = { create: [], get: [] }; return { calls, creds: {
-  create: async (o) => { calls.create.push(o); return { rawId: new Uint8Array([0xde, 0xad]).buffer, response: { getTransports: () => ['internal'] }, getClientExtensionResults: () => ({ prf: { enabled: true } }) }; },
+  create: async (o) => { calls.create.push(o); return { rawId: new Uint8Array([0xde, 0xad]).buffer, response: { getTransports: () => ['internal'], getPublicKey: () => new Uint8Array([0x30, 0x59]).buffer, getPublicKeyAlgorithm: () => -7 }, getClientExtensionResults: () => ({ prf: { enabled: true } }) }; },
   get: async (o) => { calls.get.push(o); const c = o.publicKey.challenge; return { response: { clientDataJSON: new TextEncoder().encode(JSON.stringify({ challenge: Buffer.from(c).toString('base64url') })), userHandle: new Uint8Array([1, 2, 3]) }, getClientExtensionResults: () => ({ prf: { results: { first: new Uint8Array(32).fill(7) } } }) }; } } }; };
 test('passkey: the WebAuthn registration asks for a resident, user-verified PLATFORM credential with PRF', async () => {
   const { creds, calls } = fakeCreds(); const b = new P.Biometrics(creds, 'abc.extension');
-  const r = await b.create(); assert.equal(r.credentialId, 'dead');
+  const r = await b.create(); assert.equal(r.credentialId, 'dead'); assert.equal(r.publicKey, '3059'); assert.equal(r.alg, -7); // L-01: key saved for worker-side checks
   const pk = calls.create[0].publicKey;
   assert.equal(pk.challenge.length, 32); assert.equal(pk.rp.id, 'abc.extension'); assert.equal(pk.rp.name, 'Harbour-Wallet-Extension');
   assert.equal(pk.user.id.length, 32); assert.equal(pk.user.name, 'Harbour-Wallet-Extension'); assert.equal(pk.user.displayName, 'Harbour Wallet');

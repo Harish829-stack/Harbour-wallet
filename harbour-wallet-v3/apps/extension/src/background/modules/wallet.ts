@@ -1,7 +1,7 @@
 import { local, session, KEYS } from '../../core/storage';
 import { validatePassword } from '../../core/passwordPolicy';
 import { armLockTimer, clearLockTimer } from '../settingsService';
-import { passkeyMeta, enrollPasskey, removePasskey, unlockWithPasskey, dropLegacyPasskey } from '../../core/passkeyService';
+import { passkeyMeta, enrollPasskey, removePasskey, unlockWithPasskey, dropLegacyPasskey, issuePasskeyChallenge, verifyEnrolmentProof, verifyPasskeyPresence, presenceVerifiable } from '../../core/passkeyService';
 // Dumb-UI rule: no handler here returns a recovery phrase, private key or password (see handlers/secrets.ts, core/uiSafe.ts).
 import { ONE_TIME_CODE, codeMatchesKey, isWellFormedKey } from '../../core/qrSync';
 import { readQrStage, clearQrStage, qrCodeCheck } from '../qrStage';
@@ -35,7 +35,7 @@ export const handlers: HandlerMap = {
  {
       const newlyGenerated = msg.newlyGenerated === true;
       if (msg.generatedPassword === true) return { ok: false, error: 'INVALID_WALLET_INPUT' }; // a wallet always has a password the user chose; biometrics are added on top
-      const passkey = msg.passkey && typeof msg.passkey === 'object' ? { secret: String(msg.passkey.secret ?? ''), credentialId: String(msg.passkey.credentialId ?? '') } : null;
+      const passkey = msg.passkey && typeof msg.passkey === 'object' ? { secret: String(msg.passkey.secret ?? ''), credentialId: String(msg.passkey.credentialId ?? ''), key: { publicKey: msg.passkey.publicKey, alg: msg.passkey.alg }, proof: msg.passkey.proof } : null;
       const password: unknown = msg.password;
       if (typeof password !== 'string' || !validatePassword(password).valid ||
           (!newlyGenerated && (typeof msg.mnemonic !== 'string' || !wallet.isValidMnemonic(msg.mnemonic)))) {
@@ -47,10 +47,12 @@ export const handlers: HandlerMap = {
         // Target order: SavePassword → GenerateHDWallet (create only) → import.
         // PT-05: refuse BEFORE touching the biometric seal: a call against an existing vault must change nothing.
         if (await vault.exists()) return { ok: false, error: 'FORBIDDEN_REQUEST' };
+        // L-01: the new credential must sign the worker's challenge with the public key being saved, before any vault is written.
+        const passkeyKey = passkey ? await verifyEnrolmentProof(passkey.proof, passkey.credentialId, passkey.key) : undefined;
         await vault.create(password, { wallets: {}, createdAt: Date.now() });
         await removePasskey(); // a brand-new vault must never inherit an old biometric seal
         if (passkey) {
-          try { await enrollPasskey(passkey.secret, passkey.credentialId, false); }
+          try { await enrollPasskey(passkey.secret, passkey.credentialId, false, passkeyKey); }
           catch (e) { await dropVaultKeys(); throw e; } // never leave a vault behind that nobody can unlock
         }
         const mnemonic = newlyGenerated ? await wallet.generateMnemonic() : msg.mnemonic;
@@ -90,7 +92,7 @@ export const handlers: HandlerMap = {
     const { core, vault, wallet, sender } = ctx as any;
  {
       const m = await passkeyMeta();
-      return { ok: true, enabled: !!m, credentialId: m?.credentialId ?? null, isPasswordGenerated: !!m?.isPasswordGenerated, legacy: !!m?.legacy };
+      return { ok: true, enabled: !!m, credentialId: m?.credentialId ?? null, isPasswordGenerated: !!m?.isPasswordGenerated, legacy: !!m?.legacy, needsReenrol: !!m && !m.legacy && !presenceVerifiable(m) };
     }
   },
   passkeyEnroll: async (msg, ctx) => {
@@ -103,8 +105,10 @@ export const handlers: HandlerMap = {
         // unlocked wallet could enrol their own authenticator and then use it to pass every biometric re-auth (reveal phrase, etc.).
         const prev = await passkeyMeta();
         if (prev?.isPasswordGenerated) return { ok: false, error: 'Add a password to this wallet first.' };
+        if (!(await hasReauth('manage', { method: 'password' }))) return { ok: false, error: 'AUTH_REQUIRED' };
+        const key = await verifyEnrolmentProof(msg.proof, String(msg.credentialId ?? ''), { publicKey: msg.publicKey, alg: msg.alg }); // L-01
         if (!(await consumeReauth('manage', { method: 'password' }))) return { ok: false, error: 'AUTH_REQUIRED' };
-        await enrollPasskey(String(msg.secret ?? ''), String(msg.credentialId ?? ''), false);
+        await enrollPasskey(String(msg.secret ?? ''), String(msg.credentialId ?? ''), false, key);
         securityNotice('Biometric unlock turned on', prev ? 'Harbour now unlocks with a new biometric credential. If this was not you, turn it off in Settings › Security.' : 'Harbour can now be unlocked with biometrics. If this was not you, turn it off in Settings › Security.');
         return { ok: true };
       } catch (e: any) { return { ok: false, error: e.message }; }
@@ -114,13 +118,17 @@ export const handlers: HandlerMap = {
     const { vault } = ctx as any;
  {
       try {
-        if (!(await passkeyMeta())) return { ok: false, error: 'BIOMETRICS_NOT_SET_UP' };
+        const meta = await passkeyMeta(); if (!meta) return { ok: false, error: 'BIOMETRICS_NOT_SET_UP' };
+        // L-01: a seal with a stored public key unlocks only with a fresh assertion over the worker's challenge (no replayed secret).
+        if (presenceVerifiable(meta)) await verifyPasskeyPresence(msg.proof);
         await unlockWithPasskey(String(msg.secret ?? ''), (k) => vault.verifyUnlockKey(k));
         await armLockTimer().catch(() => {});
-        return { ok: true };
+        return { ok: true, ...(presenceVerifiable(meta) || meta.legacy ? {} : { needsReenrol: true }) };
       } catch (e: any) { return { ok: false, error: e.message }; }
     }
   },
+  /** L-01: a single-use challenge for the next WebAuthn ceremony; the worker, not the page, decides what the authenticator signs. */
+  passkeyChallenge: async () => ({ ok: true, challenge: await issuePasskeyChallenge() }),
   // Biometrics-only wallet -> wallet with a password too (industry standard: biometrics unlock, the password is always the fallback).
   // The biometric prompt (run by the UI in a tab) supplies `secret`, which both proves the user and re-seals the biometric blob.
   passkeyAddPassword: async (msg, ctx) => {
@@ -133,6 +141,7 @@ export const handlers: HandlerMap = {
       const password: unknown = msg.password;
       if (typeof password !== 'string' || !validatePassword(password).valid) return { ok: false, error: 'INVALID_WALLET_INPUT' };
       const secret = String(msg.secret ?? '');
+      if (presenceVerifiable(m)) await verifyPasskeyPresence(msg.proof); // L-01 (older seals: this is their only way to get a password)
       await verifyPasskeySecret(secret, { allowLegacy: true });
       await vault.setPassword(password, secret);
       return { ok: true };
@@ -354,7 +363,7 @@ export const handlers: HandlerMap = {
       try {
         if (!(await vault.isUnlocked())) return { ok: false, error: 'Wallet is locked' };
         const method = msg.method === 'passkey' ? 'passkey' as const : 'password' as const;
-        if (method === 'passkey') await verifyPasskeySecret(String(msg.secret ?? ''));
+        if (method === 'passkey') { await verifyPasskeyPresence(msg.proof); await verifyPasskeySecret(String(msg.secret ?? '')); } // L-01: fresh assertion first
         else await vault.checkPassword(String(msg.password ?? ''));
         await grantReauth(purposeOf(msg.purpose), { method, ...(typeof msg.walletId === 'string' && msg.walletId ? { walletId: msg.walletId } : {}) });
         return { ok: true };

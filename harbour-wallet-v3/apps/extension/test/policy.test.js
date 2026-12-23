@@ -39,3 +39,12 @@ test('smart accounts need the remote flag, a software account and a pinned, sign
   assert.equal(P.smartAccountsAvailable({ ...ok, walletType: undefined }), false);
   for (const chainId of [1, 8453, 0, 59141, null, undefined, '', 'nope']) assert.equal(P.smartAccountsAvailable({ ...ok, chainId }), false, String(chainId));
 });
+
+test('venueEntries: Perps / Predictions entries need the signed flag set to exactly true and the venue not killed', () => {
+  assert.deepEqual(P.venueEntries(null), { perps: false, predictions: false });
+  assert.deepEqual(P.venueEntries({ flags: {} }), { perps: false, predictions: false });
+  assert.deepEqual(P.venueEntries({ flags: { perps: true, predictions: true } }), { perps: true, predictions: true });
+  assert.deepEqual(P.venueEntries({ flags: { perps: 'true', predictions: 1 } }), { perps: false, predictions: false });
+  assert.deepEqual(P.venueEntries({ flags: { perps: true, predictions: true }, killedProviders: ['polymarket'] }), { perps: true, predictions: false });
+  assert.deepEqual(P.venueEntries({ flags: { perps: true, predictions: true }, killedProviders: ['hyperliquid'] }), { perps: false, predictions: true });
+});

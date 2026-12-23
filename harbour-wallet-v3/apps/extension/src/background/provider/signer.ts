@@ -9,6 +9,7 @@ import type { Signer } from './service';
 import { submitDappCalls, grantPermission } from '../smartAccountService';
 import { MULTI_CHAINS } from '../../core/provider/multiChains';
 import { assertSigningEvmChain, BUILD_PROVIDER_POLICY } from '../../core/harbour/policy';
+import { refuseAccountAuthority } from '../../core/provider/accountAuthority';
 
 // Last line of defence for dApp signing: only networks this build serves (core/harbour/policy.ts), checked next to the key.
 const typedChain = (td: any) => td?.domain?.chainId;
@@ -25,7 +26,7 @@ export function createSigner(mk: () => { vault: VaultService; wallet: WalletServ
     accounts: () => locked(readWalletAccounts(mk().vault)),
     accountOf: (walletId, index) => locked(readAccountOf(mk().vault, walletId, index)),
     signMessage: (c, bytesHex, mode) => withKeys(c, async (k) => evmSignMessage(k.evmPrivateKey(), bytesHex, mode)),
-    signTypedData: (c, td) => { const dc = typedChain(td); if (dc !== undefined && dc !== null && String(dc) !== '') { try { assertSigningEvmChain(dc); } catch { refuse('Signing for this network'); } } return withKeys(c, async (k) => evmSignTypedData(k.evmPrivateKey(), td)); },
+    signTypedData: (c, td) => { refuseAccountAuthority(td, [String(c.evmAddress ?? '')]); /* C-01: checked next to the key too */ const dc = typedChain(td); if (dc !== undefined && dc !== null && String(dc) !== '') { try { assertSigningEvmChain(dc); } catch { refuse('Signing for this network'); } } return withKeys(c, async (k) => evmSignTypedData(k.evmPrivateKey(), td)); },
     sendTransaction: (c, net, tx, opts) => { try { assertSigningEvmChain(net.chainId); } catch { refuse('This network'); } return withKeys(c, async (k) => evmSendTransaction(k.evmPrivateKey(), tx, { urls: net.rpcs, chainId: net.chainId, name: net.name, symbol: net.symbol, gas: opts.gas, fee: opts.fee })); },
     sendCalls: (c, net, calls) => { try { assertSigningEvmChain(net.chainId); } catch { refuse('This network'); } return withKeys(c, async (k) => submitDappCalls({ chainId: net.chainId, account: String(c.evmAddress), privateKey: k.evmPrivateKey(), calls })); },
     grantPermission: (c, net, permission, origin) => { try { assertSigningEvmChain(net.chainId); } catch { refuse('This network'); } return withKeys(c, async (k) => grantPermission({ chainId: net.chainId, account: String(c.evmAddress), privateKey: k.evmPrivateKey(), permission, origin })); },

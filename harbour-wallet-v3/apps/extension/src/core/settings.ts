@@ -110,7 +110,9 @@ export function applyPatch(cur: Settings, patch: unknown, currencies: ReadonlySe
     t.isCustomNonceEnabled = bool(d.isCustomNonceEnabled, t.isCustomNonceEnabled);
     t.isAdvancedGasControlsEnabled = bool(d.isAdvancedGasControlsEnabled, t.isAdvancedGasControlsEnabled);
     t.isAdvancedTransactionDataEnabled = bool(d.isAdvancedTransactionDataEnabled, t.isAdvancedTransactionDataEnabled);
-    t.isEthSignEnabled = bool(d.isEthSignEnabled, t.isEthSignEnabled);
+    // Adversarial review M-01: eth_sign was removed (a raw-hash signature can be an EIP-7702 authorization that hands over the account on
+    // every chain). The field stays in the type for stored-settings compatibility but is always false, including a `true` saved by an older build.
+    t.isEthSignEnabled = false;
   }
   if (isObj(patch.pushNotifications)) {
     const p = patch.pushNotifications; const t = next.pushNotifications;

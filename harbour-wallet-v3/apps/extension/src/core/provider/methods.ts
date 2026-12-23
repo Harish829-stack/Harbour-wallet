@@ -18,7 +18,6 @@ export const EVM_METHODS: Readonly<Record<string, MethodSpec>> = Object.freeze({
   wallet_requestPermissions: { kind: 'permissionsRequest', approval: true },
   wallet_revokePermissions: { kind: 'permissionsRevoke' },
   personal_sign: { kind: 'sign', needsConnection: true, approval: true },
-  eth_sign: { kind: 'sign', needsConnection: true, approval: true },
   eth_signTypedData: { kind: 'typed', needsConnection: true, approval: true },
   eth_signTypedData_v3: { kind: 'typed', needsConnection: true, approval: true },
   eth_signTypedData_v4: { kind: 'typed', needsConnection: true, approval: true },
@@ -63,7 +62,9 @@ export const MULTI_METHODS: Readonly<Record<string, MethodSpec>> = Object.freeze
   signPsbt: { kind: 'multiSign', needsConnection: true, approval: true },
 });
 /** Explicitly unsupported (TW: UNIMPLEMENTED_WALLET_METHODS + filters/subscriptions). They answer 4200 and never reach a handler. */
-export const UNSUPPORTED_EVM = new Set(['eth_newFilter', 'eth_newBlockFilter', 'eth_newPendingTransactionFilter', 'eth_uninstallFilter', 'eth_subscribe', 'eth_unsubscribe', 'eth_signTransaction', 'eth_decrypt', 'eth_getEncryptionPublicKey', 'eth_getFilterChanges', 'eth_getFilterLogs']);
+// eth_sign (adversarial review M-01): a raw 32-byte hash signature can be an EIP-7702 authorization (chainId 0 = every chain) or a
+// transaction hash, and no screen can tell which. Removed, as MetaMask did; sites use personal_sign or typed data.
+export const UNSUPPORTED_EVM = new Set(['eth_sign', 'eth_newFilter', 'eth_newBlockFilter', 'eth_newPendingTransactionFilter', 'eth_uninstallFilter', 'eth_subscribe', 'eth_unsubscribe', 'eth_signTransaction', 'eth_decrypt', 'eth_getEncryptionPublicKey', 'eth_getFilterChanges', 'eth_getFilterLogs']);
 
 export function specFor(ns: Namespace, method: string): MethodSpec | null {
   const table = ns === 'evm' ? EVM_METHODS : ns === 'multi' ? MULTI_METHODS : SOLANA_METHODS;
@@ -99,19 +100,6 @@ export function normalizePersonalSign(params: unknown, connected: string): Norma
   if (bytes.length > MAX_MESSAGE_BYTES) bad('Message too large.');
   return { address: address as string, bytesHex: bytesToHex(bytes), utf8: tryUtf8(bytes), hexInput, method: 'personal_sign', rawHash: false };
 }
-/** eth_sign: [address, data]. Follows TW: UTF-8 payloads are signed with the personal-message prefix, anything else must be a raw 32-byte hash. */
-export function normalizeEthSign(params: unknown): NormalizedMessage {
-  const p = arr(params); if (p.length < 2) bad('eth_sign expects [address, data].');
-  const [address, data] = p as [unknown, unknown];
-  if (!isHexAddress(address)) bad('Invalid address.');
-  if (!isHexData(data) || (data as string).length <= 2) bad('eth_sign data must be 0x-prefixed hex.');
-  const bytes = hexToBytes(data as string);
-  if (bytes.length > MAX_MESSAGE_BYTES) bad('Message too large.');
-  const utf8 = tryUtf8(bytes);
-  if (utf8 === null && bytes.length !== 32) bad('eth_sign only signs UTF-8 text or a 32-byte hash.');
-  return { address: address as string, bytesHex: bytesToHex(bytes), utf8, hexInput: true, method: 'eth_sign', rawHash: utf8 === null };
-}
-
 export interface TypedDataInput { address: string; typedData: { types: Record<string, Array<{ name: string; type: string }>>; primaryType: string; domain: Record<string, any>; message: Record<string, any> }; version: 'V3' | 'V4'; method: string }
 /** eth_signTypedData(_v3/_v4): [address, typedData(JSON string | object)] — order is detected like TW. Legacy V1 (array form) is rejected like TW. */
 export function normalizeTypedData(method: string, params: unknown, connected: string): TypedDataInput {

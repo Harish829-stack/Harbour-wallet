@@ -31,6 +31,17 @@ export const FEATURES: Readonly<Record<Feature, boolean>> = {
   siteAddChain: true,
 };
 export const featureEnabled = (f: Feature): boolean => FEATURES[f] === true;
+/** Whether the Perps / Predictions entry points are shown. Same rule as the background gates (handlers/perps.ts, handlers/predictions.ts):
+ *  the build allows it AND the signed remote config sets the flag to exactly true AND the venue is not kill-switched. Anything else
+ *  (config not loaded yet, unreachable, invalid signature, flag absent) hides the entry, so the popup never offers a feature the
+ *  worker would refuse. */
+export function venueEntries(cfg?: { flags?: Record<string, boolean>; killedProviders?: string[] } | null): { perps: boolean; predictions: boolean } {
+  const killed = Array.isArray(cfg?.killedProviders) ? cfg!.killedProviders : [];
+  return {
+    perps: featureEnabled('perps') && cfg?.flags?.perps === true && !killed.includes('hyperliquid'),
+    predictions: featureEnabled('predictions') && cfg?.flags?.predictions === true && !killed.includes('polymarket'),
+  };
+}
 
 /** Chain a site sees before it picks one (and after a disconnect): the first network this build serves. */
 export const DEFAULT_EVM_CHAIN: number = HARBOUR_CHAINS.find((c) => c.evmChainId)?.evmChainId ?? 11155111;
