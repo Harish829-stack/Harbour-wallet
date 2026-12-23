@@ -6,7 +6,7 @@ import { BUILD_PROVIDER_POLICY, DEFAULT_EVM_CHAIN, type ProviderPolicy } from '.
 import { ERR, HARDWARE_SIGN_MSG, ProviderError, serializeError } from '../../core/provider/errors';
 import type { InitState, Namespace, PageRequest, SenderInfo } from '../../core/provider/protocol';
 import { senderKey } from '../../core/provider/protocol';
-import { EVM_METHODS, UNSUPPORTED_EVM, isHexData, normalizeAddChain, normalizeEthSign, normalizePersonalSign, normalizeSendTx, normalizeSolMessage, normalizeSolTx, normalizeSwitchChain, normalizeTypedData, normalizeWatchAsset, parseChainIdHex, sameAddress, specFor, toHexQuantity, type TxRequest, hexToBytes, bytesToHex } from '../../core/provider/methods';
+import { EVM_METHODS, UNSUPPORTED_EVM, isHexData, normalizeAddChain, normalizePersonalSign, normalizeSendTx, normalizeSolMessage, normalizeSolTx, normalizeSwitchChain, normalizeTypedData, normalizeWatchAsset, parseChainIdHex, sameAddress, specFor, toHexQuantity, type TxRequest, hexToBytes, bytesToHex } from '../../core/provider/methods';
 import { MAX_PENDING_PER_ORIGIN, MAX_PENDING_TOTAL, type Connection, type Outcome, type PendingKind, type PendingRequest, type PendingStore, type PermissionStore } from '../../core/provider/store';
 import { RateLimiter } from '../../core/provider/ratelimit';
 import { b58encode, b64ToBytes, bytesToB64 } from '../../core/provider/base58';
@@ -29,6 +29,7 @@ import { checkIntent, GuardError } from '../../core/smartAccount/guard';
 import { SMART_ACCOUNT_CHAINS } from '../../core/smartAccount/constants';
 import { normalizeGrantParams, grantResponse, type GrantRecord, type NormalizedPermission } from '../../core/smartAccount/permissions';
 import { isMultiChain, normalizeMultiSign, signPlan, MULTI_CHAINS, type Scheme, type MultiRequest } from '../../core/provider/multi';
+import { refuseAccountAuthority } from '../../core/provider/accountAuthority';
 
 export interface Signer {
   accounts(): Promise<WalletAccounts | null>;
@@ -72,8 +73,8 @@ export interface ServiceDeps {
   wc?: WcHost;
   /** Sui / Aptos / TON SDK backend (optional: absent in unit tests that do not exercise it). */
   multi?: MultiBackend;
-  /** Developer setting "Allow eth_sign requests" (off unless the user turned it on). Absent = off. */
-  ethSignEnabled?: () => Promise<boolean>;
+  /** Every EVM address of every wallet in the vault (C-01: typed data may not grant authority over any of them). Absent = connected account only. */
+  ownEvmAddresses?: () => Promise<string[]>;
   /** Phishing-list verdict for an origin (core/provider/phishing.ts). 'high' blocks approval unless the user typed the site's host (HW-2026-006). */
   siteRisk?: (origin: string) => Promise<'ok' | 'high' | 'unavailable'>;
   now?: () => number; version?: string;
@@ -105,7 +106,7 @@ export const DEFAULT_CHAIN = DEFAULT_EVM_CHAIN; // Harbour v3: the first network
 const KIND_OF: Record<string, PendingKind> = { connect: 'connect', permissionsRequest: 'permissions', sign: 'sign', typed: 'typed', tx: 'tx', switchChain: 'switchChain', addChain: 'addChain', watchAsset: 'watchAsset', solConnect: 'solConnect', solSignMessage: 'solSignMessage', solSignTx: 'solSignTx', solSignAll: 'solSignAll', solSignSend: 'solSignSend', multiConnect: 'multiConnect', multiSign: 'multiSign' };
 
 export class ProviderService {
-  private readLimiter: RateLimiter; private approvalLimiter: RateLimiter; private rpcLimiter: RateLimiter; private rpcAllLimiter: RateLimiter;
+  private readLimiter: RateLimiter; private approvalLimiter: RateLimiter; private rpcLimiter: RateLimiter; private rpcAllLimiter: RateLimiter; private harbourReadLimiter: RateLimiter;
   private now: () => number; private policy: ProviderPolicy;
   constructor(private d: ServiceDeps) {
     this.now = d.now ?? Date.now; this.policy = d.policy ?? BUILD_PROVIDER_POLICY;
@@ -115,6 +116,10 @@ export class ProviderService {
     // dozens of reads, so a site gets a burst of 300 then 20/s (identical reads are cached and shared by background/provider/rpc.ts).
     this.rpcLimiter = new RateLimiter({ capacity: 300, refillPerSec: 20 }, this.now);
     this.rpcAllLimiter = new RateLimiter({ capacity: 1000, refillPerSec: 60 }, this.now);
+    // L-04: the share of the device's Harbour API quota that sites may use, all connected sites together (burst 60, then 2/s = 120 a
+    // minute, against a device quota of 600 a minute, 200 on probation). Beyond it, and for every site that is not connected, reads go to
+    // the network's public endpoints, so a page can never starve the wallet's own balance, nonce and fee reads.
+    this.harbourReadLimiter = new RateLimiter({ capacity: 60, refillPerSec: 2 }, this.now);
   }
 
   // ------------------------------------------------------------------ state for a freshly injected page
@@ -160,8 +165,12 @@ export class ProviderService {
         case 'rpc': {
           if (!this.rpcLimiter.take(s.origin) || !this.rpcAllLimiter.take('*')) throw new ProviderError(ERR.LIMIT_EXCEEDED, 'Too many requests from this site. Please wait a moment.');
           const params = req.params === undefined ? [] : Array.isArray(req.params) ? req.params : (() => { throw new ProviderError(ERR.INVALID_PARAMS, 'Params must be an array.'); })();
-          if (req.method === 'eth_sendRawTransaction') checkRawTx(params); // BUG-08: never forward a string that is not a signed transaction
-          return ok(await this.d.rpc(chainId, req.method, params));
+          if (req.method === 'eth_sendRawTransaction') {
+            if (!evmConn) throw new ProviderError(ERR.UNAUTHORIZED, 'Connect this site to Harbour before it sends transactions.'); // L-04
+            checkRawTx(params); // BUG-08: never forward a string that is not a signed transaction
+          }
+          const viaHarbour = !!evmConn && this.harbourReadLimiter.take('*');
+          return ok(await this.d.rpc(chainId, req.method, params, viaHarbour ? undefined : { publicOnly: true }));
         }
         case 'permissionsRevoke': { if (evmConn) { await this.d.perms.disconnect(s.origin, 'evm'); this.d.emit(s.origin, 'evm', 'accountsChanged', []); this.d.emit(s.origin, 'evm', 'disconnect', { code: ERR.DISCONNECTED, message: 'Disconnected by the user.' }); } return ok(null); }
         case 'connect':
@@ -176,15 +185,15 @@ export class ProviderService {
       const me = evmConn.evmAddress!;
       switch (spec.kind) {
         case 'sign': {
-          if (req.method === 'eth_sign' && !(await this.d.ethSignEnabled?.())) throw new ProviderError(ERR.UNSUPPORTED_METHOD, 'eth_sign is disabled in Harbour. It can sign anything, including transactions, so sites must use personal_sign or typed data.');
-          const n = req.method === 'eth_sign' ? normalizeEthSign(req.params) : normalizePersonalSign(req.params, me);
-          if (req.method === 'eth_sign' && !n.rawHash) throw new ProviderError(ERR.INVALID_PARAMS, 'eth_sign only signs a 32-byte hash. Use personal_sign for text.');
+          const n = normalizePersonalSign(req.params, me); // eth_sign was removed (M-01): only prefixed personal messages are signed
           if (!sameAddress(n.address, me)) throw new ProviderError(ERR.UNAUTHORIZED, 'The requested account has not been authorized by the user.');
           return this.queue(s, req, 'sign', n, bindEvm);
         }
         case 'typed': {
           const n = normalizeTypedData(req.method, req.params, me);
           if (!sameAddress(n.address, me)) throw new ProviderError(ERR.UNAUTHORIZED, 'The requested account has not been authorized by the user.');
+          // C-01: never queue a signature that is authority over one of this wallet's accounts (smart-account user operation or delegation).
+          refuseAccountAuthority(n.typedData, [me, ...((await this.d.ownEvmAddresses?.().catch(() => [])) ?? [])]);
           const dc = (n.typedData.domain as any)?.chainId;
           if (dc !== undefined && dc !== null && String(dc).length && !this.policy.isSigningEvmChain(dc)) throw new ProviderError(ERR.UNRECOGNIZED_CHAIN, 'This network is not available in Harbour.');
           // PT-07 / EIP-3326: a request for another known chain is queued with the switch; nothing changes until the user approves.
@@ -559,7 +568,7 @@ export class ProviderService {
       }
       case 'sign': {
         const conn = await this.needConn(p, 'evm'); const n = p.params;
-        return this.d.signer.signMessage(conn, n.bytesHex, n.rawHash ? 'rawHash' : 'personal');
+        return this.d.signer.signMessage(conn, n.bytesHex, 'personal'); // never a raw hash (M-01), whatever the stored request says
       }
       case 'typed': {
         const conn = await this.needConn(p, 'evm'); const to = (p.params as { switchTo?: number }).switchTo;

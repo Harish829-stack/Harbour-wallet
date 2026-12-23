@@ -19,7 +19,8 @@ const out = await build({
       export { makeRpc } from './background/provider/rpc';
       export { gateRoute, FUNDING_ROUTES } from './popup/wallet/backupGate';
       export * from './core/provider/evmAccount';
-      export { isInternalWalletSender } from './background/accessPolicy'; export { normalizeSendCalls, buildCapabilities, buildCallsStatus } from './core/smartAccount/calls5792'; export { normalizeGrantParams } from './core/smartAccount/permissions';`,
+      export { isInternalWalletSender } from './background/accessPolicy'; export { normalizeSendCalls, buildCapabilities, buildCallsStatus } from './core/smartAccount/calls5792'; export { normalizeGrantParams } from './core/smartAccount/permissions';
+      export * from './core/provider/accountAuthority'; export { delegationTypedData } from './core/smartAccount/permissionDelegation'; export { userOpTypedData } from './core/smartAccount/kit'; export { DELEGATION_MANAGER } from './core/smartAccount/constants';`,
     resolveDir: src, sourcefile: 'entry.ts', loader: 'ts',
   },
   bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent',
@@ -63,7 +64,6 @@ function setup(over = {}) {
     deliver: async (t, reqId, outcome) => { if (!state.port) return false; log.delivered.push({ t, reqId, outcome }); return true; },
     emit: (o, ns, n, d) => log.events.push([o, ns, n, d]),
     probeChainId: async () => 137, saveCustomNetwork: async (n) => { log.saved.push(n); }, addToken: async (t) => { log.tokens.push(t); return { ok: true }; },
-    ethSignEnabled: async () => true,
     ...over,
   };
   return { svc: new M.ProviderService(deps), perms, pending, log, clock, state };
@@ -130,11 +130,8 @@ test('personal_sign accepts both param orders, hex and utf8, and rejects bad inp
   const c = M.normalizePersonalSign([ADDR0.toLowerCase(), 'hi there'], ADDR0); assert.equal(c.utf8, 'hi there'); assert.equal(c.address.toLowerCase(), ADDR0.toLowerCase());
   for (const p of [undefined, [], ['x'], [1, ADDR0], ['x', 'nope'], ['x'.repeat(200_000), ADDR0]]) assert.throws(() => M.normalizePersonalSign(p, ADDR0), (e) => e.code === -32602);
 });
-test('eth_sign: text uses the personal prefix, otherwise only a raw 32-byte hash is accepted', () => {
-  assert.equal(M.normalizeEthSign([ADDR0, '0x68656c6c6f']).rawHash, false);
-  const h = '0x' + 'ff'.repeat(32); const n = M.normalizeEthSign([ADDR0, h]); assert.equal(n.rawHash, true);
-  assert.throws(() => M.normalizeEthSign([ADDR0, '0x' + 'ff'.repeat(20)]), (e) => e.code === -32602);
-  assert.throws(() => M.normalizeEthSign([ADDR0, 'hello']), (e) => e.code === -32602);
+test('M-01: eth_sign is gone from the allowlist and explicitly unsupported (4200), like MetaMask', () => {
+  assert.equal(M.specFor('evm', 'eth_sign'), null); assert.equal(M.UNSUPPORTED_EVM.has('eth_sign'), true); assert.equal(M.normalizeEthSign, undefined);
 });
 test('typed data: V1 array form is unsupported (4200), invalid shapes are -32602', () => {
   assert.throws(() => M.normalizeTypedData('eth_signTypedData', [[{ type: 'string', name: 'a', value: 'b' }], ADDR0], ADDR0), (e) => e.code === 4200);
@@ -307,7 +304,7 @@ test('personal_sign / eth_sign / typed data require a connection, the connected 
   assert.equal((await ctx.svc.handle(s, req('personal_sign', ['hi', ADDR1]))).outcome.error.code, 4100);
   await ctx.svc.handle(s, req('personal_sign', ['0x68690a', ADDR0])); let p = await pendingOf(ctx); assert.equal(p.kind, 'sign'); assert.equal(ctx.log.signed.length, 0);
   await ctx.svc.resolve(p.id, { approve: true }); assert.deepEqual(ctx.log.signed[0], ['msg', ADDR0, '0x68690a', 'personal']); assert.equal(ctx.log.delivered[0].outcome.result, '0xsigpersonal');
-  await ctx.svc.handle(s, req('eth_sign', [ADDR0, '0x' + 'ee'.repeat(32)])); p = await pendingOf(ctx); await ctx.svc.resolve(p.id, { approve: true }); assert.equal(ctx.log.signed.at(-1)[3], 'rawHash');
+  assert.equal((await ctx.svc.handle(s, req('eth_sign', [ADDR0, '0x' + 'ee'.repeat(32)]))).outcome.error.code, 4200, 'M-01: eth_sign removed'); assert.equal(await pendingOf(ctx), undefined);
   await ctx.svc.handle(s, req('eth_signTypedData_v4', [ADDR0, JSON.stringify(MAIL)])); p = await pendingOf(ctx); assert.equal(p.kind, 'typed'); await ctx.svc.resolve(p.id, { approve: true }); assert.equal(ctx.log.delivered.at(-1).outcome.result, '0xtyped');
 });
 test('PT-07 / EIP-3326: typed data / tx naming another known chain switch the site only when the user approves; unknown chains are refused (-32602)', async () => {
@@ -771,11 +768,11 @@ test('WalletConnect session proposal: approval negotiates, sends the session, an
   assert.equal(await ctx3.perms.get('https://app.uniswap.org'), undefined); assert.equal(ctx3.log.delivered.at(-1).outcome.error.code, 4001);
 });
 
-test('eth_sign is refused unless enabled, and then only for a 32-byte hash', async () => {
-  let ctx = setup({ ethSignEnabled: async () => false }); let s = sender(); await connect(ctx, s, 0);
-  assert.equal((await ctx.svc.handle(s, req('eth_sign', [ADDR0, '0x' + 'ee'.repeat(32)]))).outcome.error.code, 4200);
-  ctx = setup(); s = sender(); await connect(ctx, s, 0);
-  assert.equal((await ctx.svc.handle(s, req('eth_sign', [ADDR0, '0x68656c6c6f']))).outcome.error.code, -32602);
+test('M-01: eth_sign is refused for every payload (a raw hash can be an EIP-7702 authorization for every chain); nothing is queued or signed', async () => {
+  const ctx = setup(); const s = sender(); await connect(ctx, s, 0); ctx.log.signed.length = 0;
+  // keccak256(0x05 || rlp([0, delegate, nonce])) is just 32 opaque bytes to a wallet: chainId 0 makes it valid on every chain
+  for (const data of ['0x' + 'ee'.repeat(32), '0x68656c6c6f']) assert.equal((await ctx.svc.handle(s, req('eth_sign', [ADDR0, data]))).outcome.error.code, 4200);
+  assert.equal(await pendingOf(ctx), undefined); assert.equal(ctx.log.signed.length, 0);
 });
 
 // ------------------------------------------------------------------ Harbour v3 build policy (core/harbour/policy.ts)
@@ -1085,4 +1082,56 @@ test('7715: rejecting signs nothing; the smart account turning off or the expiry
   ctx.svc.d.smart.state = async () => 'pinned';
   await ctx.svc.handle(s, req('wallet_requestExecutionPermissions', grantReq({ expiry: NOWS + 60 }))); p = await pendingOf(ctx);
   ctx.clock.t += 120 * 1000; await ctx.svc.resolve(p.id, { approve: true }); assert.equal(granted.length, 0); assert.equal(ctx.log.delivered.at(-1).outcome.error.code, -32602);
+});
+
+// ------------------------------------------------------------------ adversarial review 2026-12-22
+test('C-01: a site cannot get a Delegation or a smart-account user operation signed for this wallet (byte-identical to Harbour\'s own); nothing is queued', async () => {
+  const ctx = setup({ ownEvmAddresses: async () => [ADDR0, ADDR1] }); const s = sender(); await connect(ctx, s, 0); ctx.log.signed.length = 0;
+  const big = (_k, v) => (typeof v === 'bigint' ? v.toString() : v);
+  const ROOT = '0x' + 'ff'.repeat(32), ATTACKER = '0x' + '22'.repeat(20);
+  const delegation = JSON.parse(JSON.stringify(M.delegationTypedData({ delegate: ATTACKER, delegator: ADDR0, authority: ROOT, caveats: [], salt: 1n, signature: '0x' }, 1), big));
+  const userOp = JSON.parse(JSON.stringify(M.userOpTypedData({ sender: ADDR0, nonce: 123n << 64n, callData: '0xdeadbeef', callGasLimit: 1n, verificationGasLimit: 1n, preVerificationGas: 1n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }, 1), big));
+  const renamedDomain = { ...userOp, primaryType: 'Mail', types: { ...userOp.types, Mail: MAIL.types.Mail }, message: MAIL.message }; // the delegate's domain with another struct
+  const otherAccountDomain = { ...MAIL, domain: { ...MAIL.domain, chainId: 1, verifyingContract: ADDR1 } }; // another account of the same wallet
+  const delegationAnyDomain = { ...delegation, domain: { name: 'Other', version: '1', chainId: 1, verifyingContract: ATTACKER } }; // delegator is ours
+  for (const [name, td] of [['Delegation', delegation], ['PackedUserOperation', userOp], ['delegate domain', renamedDomain], ['own account as verifyingContract', otherAccountDomain], ['own delegator, other domain', delegationAnyDomain]]) {
+    for (const method of ['eth_signTypedData_v4', 'eth_signTypedData_v3']) {
+      const r = await ctx.svc.handle(s, req(method, [ADDR0, JSON.stringify(td)]));
+      assert.equal(r.outcome?.error?.code, 4100, `${name} via ${method}`); assert.match(r.outcome.error.message, /control of your account/);
+    }
+  }
+  assert.equal(await pendingOf(ctx), undefined, 'no approval was opened'); assert.equal(ctx.log.signed.length, 0);
+  // ordinary typed data still goes to the approval window
+  const ok = await ctx.svc.handle(s, req('eth_signTypedData_v4', [ADDR0, JSON.stringify({ ...MAIL, domain: { ...MAIL.domain, chainId: 1 } })])); assert.equal(ok.done, false);
+  assert.equal((await pendingOf(ctx)).kind, 'typed');
+});
+test('C-01: the guard itself (pure): reasons, case-insensitive addresses, ordinary permits untouched', () => {
+  const R = M.accountAuthorityReason;
+  assert.equal(R({ primaryType: 'Delegation', domain: { verifyingContract: M.DELEGATION_MANAGER.toLowerCase() }, message: {} }, []), 'delegation');
+  assert.equal(R({ primaryType: 'Delegation', domain: { name: 'x' }, message: { delegator: ADDR0.toUpperCase().replace('0X', '0x') } }, [ADDR0]), 'delegation');
+  assert.equal(R({ primaryType: 'PackedUserOperation', domain: {}, message: {} }, []), 'userOperation');
+  assert.equal(R({ primaryType: 'Anything', domain: { name: 'EIP7702StatelessDeleGator' }, message: {} }, []), 'userOperation');
+  assert.equal(R({ primaryType: 'Anything', domain: { verifyingContract: ADDR1.toLowerCase() } , message: {} }, [ADDR1]), 'accountDomain');
+  assert.equal(R({ primaryType: 'Permit', domain: { name: 'USD Coin', verifyingContract: '0x' + 'aa'.repeat(20), chainId: 1 }, message: { owner: ADDR0, spender: ADDR1 } }, [ADDR0, ADDR1]), null);
+  assert.equal(R({ primaryType: 'Delegation', domain: { name: 'SomeGame' }, message: { delegator: '0x' + '33'.repeat(20) } }, [ADDR0]), null, 'a Delegation of someone else, elsewhere');
+  assert.equal(R(null, [ADDR0]), null); assert.equal(R({}, []), null);
+});
+test('L-04: sites that are not connected never spend the device\'s Harbour API quota; connected sites share a capped budget; unconnected broadcasts are refused', async () => {
+  const seen = []; const ctx = setup({ rpc: async (c, m, p, o) => { seen.push([m, o?.publicOnly === true]); return m === 'eth_blockNumber' ? '0x10' : null; } });
+  const s = sender();
+  await ctx.svc.handle(s, req('eth_blockNumber')); assert.deepEqual(seen.at(-1), ['eth_blockNumber', true], 'not connected: public endpoints only');
+  const raw = '0x02f86c0180843b9aca00843b9aca0082520894' + '11'.repeat(20) + '8080c001a0' + '22'.repeat(32) + 'a0' + '33'.repeat(32);
+  assert.equal((await ctx.svc.handle(s, req('eth_sendRawTransaction', [raw]))).outcome.error.code, 4100, 'not connected: no broadcast');
+  await connect(ctx, s, 0); seen.length = 0;
+  for (let i = 0; i < 70; i++) await ctx.svc.handle(s, req('eth_getBalance', [ADDR0, '0x' + i.toString(16)]));
+  assert.equal(seen.filter(([, pub]) => !pub).length, 60, 'burst of 60 through the Harbour API');
+  assert.equal(seen.filter(([, pub]) => pub).length, 10, 'the rest goes to public endpoints');
+  ctx.clock.t += 5_000; seen.length = 0; await ctx.svc.handle(s, req('eth_getBalance', [ADDR0, 'latest'])); assert.deepEqual(seen.at(-1), ['eth_getBalance', false], 'budget refills (2/s)');
+});
+test('L-04: makeRpc publicOnly skips the Harbour API endpoint and uses the public ones', async () => {
+  const calls = []; const f = async (url) => { calls.push(url); return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1' }), { status: 200 }); };
+  const rpc = M.makeRpc(f, 1000, () => 0);
+  // sepolia (11155111) is a Harbour network: rpcs[0] is the API proxy, fallbackRpcs are public
+  assert.equal(await rpc(11155111, 'eth_chainId', [], { publicOnly: true }), '0x1');
+  assert.ok(calls.length >= 1 && calls.every((u) => !u.includes('/v1/rpc/')), JSON.stringify(calls));
 });

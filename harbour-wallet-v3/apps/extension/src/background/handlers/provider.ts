@@ -8,7 +8,7 @@ import { evmNetwork } from '../provider/networks';
 import { normalizeOrigin, displayHost, baseOrigin, isWcKey } from '../../core/provider/origin';
 import { decodeString, encodeAllowanceCall, encodeApprove, isUnlimited, SEL } from '../../core/provider/decode';
 import { ERR, serializeError, ProviderError } from '../../core/provider/errors';
-import { passkeyMeta, verifyPasskeySecret } from '../../core/passkeyService';
+import { passkeyMeta, verifyPasskeySecret, verifyPasskeyPresence } from '../../core/passkeyService';
 import { session } from '../../core/storage';
 import { consumeReauth } from '../reauth';
 
@@ -61,7 +61,8 @@ export const handlers: HandlerMap = {
   /** The approval window ran the OS biometric prompt and sends the secret it unsealed; only a secret that opens the sealed vault key counts. */
   async providerBioProof(m) {
     const id = String(m.id ?? ''); if (!(await pending.get(id))) return bad('This request is no longer pending.');
-    try { await verifyPasskeySecret(String(m.secret ?? '')); } catch (e: any) { return bad(e?.message === 'INVALID_PASSKEY_SECRET' ? 'Biometric verification failed' : String(e?.message ?? 'Biometric verification failed')); }
+    // L-01: a fresh assertion over the worker's challenge, not a replayable secret.
+    try { await verifyPasskeyPresence(m.proof); await verifyPasskeySecret(String(m.secret ?? '')); } catch (e: any) { return bad(e?.message === 'INVALID_PASSKEY_SECRET' ? 'Biometric verification failed' : String(e?.message ?? 'Biometric verification failed')); }
     await session.set(BIO_KEY, { id, until: Date.now() + BIO_TTL }); return { ok: true };
   },
 

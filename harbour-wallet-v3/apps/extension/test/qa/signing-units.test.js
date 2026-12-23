@@ -66,7 +66,7 @@ test('T-SIG-048: wrong key sizes are refused without producing a signature; non-
   for (const m of ['hello', '0xzz', '', '0x123', undefined]) await assert.rejects(M.evmSignMessage(KEY, m, 'personal'), /hex/, String(m));
   assert.equal(await M.evmRecover('0x6869', await M.evmSignMessage(KEY, '0x6869', 'personal')), ME);
   await assert.rejects(M.evmSignMessage(KEY, '0x6869', 'rawHash'), 'raw hash mode needs 32 bytes');
-  assert.throws(() => M.normalizeEthSign([ME, '0x' + 'ff'.repeat(31)]), (e) => e.code === -32602, 'eth_sign binary must be a 32-byte hash');
+  assert.equal(M.normalizeEthSign, undefined, 'M-01 (adversarial review 2026-12-22): eth_sign was removed; there is no raw-hash path for sites');
 });
 
 // ---------------------------------------------------------------- EIP-712 (SIG-03) against an independent encoder

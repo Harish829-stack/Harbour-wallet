@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import browser from 'webextension-polyfill';
 import { T } from './theme';
-import { Biometrics, biometricAvailability, isUserCancel } from '../core/passkey';
+import { Biometrics, biometricAvailability, isUserCancel, workerChallenge, type PasskeyProof } from '../core/passkey';
 import { RevealGate } from './wallet/revealGate';
 
 type Bg = (m: any) => Promise<any>;
@@ -21,9 +21,9 @@ export function useBiometricAvailability(): { available: boolean; name: string }
   return s;
 }
 
-export interface PasskeyStatus { enabled: boolean; credentialId: string | null; isPasswordGenerated: boolean; legacy?: boolean }
+export interface PasskeyStatus { enabled: boolean; credentialId: string | null; isPasswordGenerated: boolean; legacy?: boolean; needsReenrol?: boolean }
 export async function loadPasskeyStatus(bg: Bg): Promise<PasskeyStatus> {
-  try { const r = await bg({ type: 'passkeyStatus' }); if (r?.ok) return { enabled: !!r.enabled, credentialId: r.credentialId ?? null, isPasswordGenerated: !!r.isPasswordGenerated, legacy: !!r.legacy }; } catch { /* fall through */ }
+  try { const r = await bg({ type: 'passkeyStatus' }); if (r?.ok) return { enabled: !!r.enabled, credentialId: r.credentialId ?? null, isPasswordGenerated: !!r.isPasswordGenerated, legacy: !!r.legacy, needsReenrol: !!r.needsReenrol }; } catch { /* fall through */ }
   return { enabled: false, credentialId: null, isPasswordGenerated: false };
 }
 
@@ -31,8 +31,8 @@ export async function loadPasskeyStatus(bg: Bg): Promise<PasskeyStatus> {
 // HW-2026-001: `legacy` (pre-PRF seal) is only honoured by the background for password-less wallets, so they can add a password.
 export async function biometricUnlock(bg: Bg, credentialId: string, legacy = false): Promise<{ ok: true } | { ok: false; error: string; cancelled?: boolean }> {
   try {
-    const b = new Biometrics(); const { secret } = legacy ? await b.legacyLogin(credentialId) : await b.login(credentialId);
-    const r = await bg({ type: 'passkeyUnlock', secret });
+    const b = new Biometrics(); const { secret, proof } = legacy ? { ...(await b.legacyLogin(credentialId)), proof: undefined } : await b.login(credentialId, await workerChallenge(bg));
+    const r = await bg({ type: 'passkeyUnlock', secret, proof });
     return r?.ok ? { ok: true } : { ok: false, error: r?.error || 'Biometric unlock failed' };
   } catch (e: any) {
     if (isUserCancel(e)) return { ok: false, error: '', cancelled: true };
@@ -42,13 +42,15 @@ export async function biometricUnlock(bg: Bg, credentialId: string, legacy = fal
 
 export type EnrollStage = 'idle' | 'register' | 'verify' | 'save' | 'done';
 // Register + verify a new credential (TW: SetBiometrics). The caller seals it with `passkeyEnroll` once the wallet exists.
-export async function registerBiometrics(onStage: (s: EnrollStage) => void): Promise<{ secret: string; credentialId: string }> {
+/** What the worker needs to seal AND later verify the credential (L-01): the PRF secret, the credential's public key, and its first assertion over a worker challenge. */
+export interface Enrolment { secret: string; credentialId: string; publicKey: string; alg: number; proof: PasskeyProof }
+export async function registerBiometrics(onStage: (s: EnrollStage) => void, bg: Bg): Promise<Enrolment> {
   const b = new Biometrics();
   onStage('register');
   const made = await b.create();
   onStage('verify');
-  const { secret } = await b.verify({ credential: made.credential });
-  return { secret, credentialId: made.credentialId };
+  const { secret, proof } = await b.verify({ credential: made.credential }, await workerChallenge(bg));
+  return { secret, credentialId: made.credentialId, publicKey: made.publicKey, alg: made.alg, proof };
 }
 
 // PT-01: turning biometrics on needs the password first (checked by the worker; asked for here BEFORE the OS biometric sheet so the
@@ -67,9 +69,9 @@ const BiometricEnrollInner: React.FC<{ bg: Bg; name: string; onDone: () => void;
   const run = async () => {
     setErr('');
     try {
-      const { secret, credentialId } = await registerBiometrics(setStage);
+      const enrolment = await registerBiometrics(setStage, bg);
       setStage('save');
-      const r = await bg({ type: 'passkeyEnroll', secret, credentialId });
+      const r = await bg({ type: 'passkeyEnroll', ...enrolment });
       if (!r?.ok) throw new Error(r?.error === 'LOCKED' ? 'Unlock Harbour first.' : r?.error === 'AUTH_REQUIRED' ? 'Your password confirmation expired. Go back and try again.' : r?.error || 'Could not save biometrics');
       setStage('done'); setTimeout(onDone, 900);
     } catch (e: any) { setStage('idle'); if (!isUserCancel(e)) setErr(e?.message || 'Biometrics failed'); }

@@ -20,6 +20,18 @@ const chunkedBinary = (u: Uint8Array): string => { let s = ''; for (let i = 0; i
 export const b64url = (b: ArrayBuffer | Uint8Array): string => btoa(chunkedBinary(b instanceof Uint8Array ? b : new Uint8Array(b))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 export const SECRET_HEX = /^[0-9a-f]{64}$/;
 
+/** L-01: what the worker verifies (core/webauthn.ts): the assertion over ITS challenge, signed by the enrolled credential. */
+export interface PasskeyProof { credentialId: string; authenticatorData: string; clientDataJSON: string; signature: string }
+const proofOf = (res: any): PasskeyProof => ({ credentialId: toHex(res.rawId), authenticatorData: b64url(res.response.authenticatorData), clientDataJSON: b64url(res.response.clientDataJSON), signature: b64url(res.response.signature) });
+const fromB64url = (s: string): Uint8Array => { const b = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(b + '='.repeat((4 - (b.length % 4)) % 4)), (c) => c.charCodeAt(0)); };
+
+/** A single-use challenge from the worker (`passkeyChallenge`, L-01): the worker, not the page, decides what the authenticator signs. */
+export async function workerChallenge(bg: (m: any) => Promise<any>): Promise<string> {
+  const r = await bg({ type: 'passkeyChallenge' }).catch(() => null);
+  if (!r?.ok || typeof r.challenge !== 'string') throw new BiometricsError('Biometrics are unavailable right now. Use your password.', 'no_challenge');
+  return r.challenge;
+}
+
 export class BiometricsError extends Error { constructor(message: string, public code: string) { super(message); this.name = 'BiometricsError'; } }
 
 // User cancelled / timed out / dismissed the OS prompt: not worth a scary error message.
@@ -51,7 +63,8 @@ export class Biometrics {
     try { return b64url(challenge) === JSON.parse(new TextDecoder().decode(cred.response.clientDataJSON)).challenge; } catch { return false; }
   }
 
-  async create(): Promise<{ credentialId: string; credential: any }> {
+  /** `publicKey` (SPKI hex) and `alg` (COSE) are saved by the worker so it can verify later assertions itself (L-01). */
+  async create(): Promise<{ credentialId: string; credential: any; publicKey: string; alg: number }> {
     const credential = await this.credentials.create({ publicKey: {
       challenge: random32(),
       rp: { name: 'Harbour-Wallet-Extension', id: this.rpId },
@@ -66,27 +79,30 @@ export class Biometrics {
     } });
     if (!credential) throw new BiometricsError('Failed to create credential', 'create_failed');
     if (credential.getClientExtensionResults?.()?.prf?.enabled !== true) throw prfMissing();
-    return { credentialId: toHex(credential.rawId), credential };
+    const spki = credential.response?.getPublicKey?.(); const alg = credential.response?.getPublicKeyAlgorithm?.();
+    if (!spki || typeof alg !== 'number') throw new BiometricsError('This browser did not provide the biometric public key. Update Chrome and try again.', 'no_public_key');
+    return { credentialId: toHex(credential.rawId), credential, publicKey: toHex(spki), alg };
   }
 
-  private async assert(allow: Uint8Array | ArrayBuffer, transports?: string[], signal?: AbortSignal): Promise<string> {
-    const challenge = random32();
+  /** `challenge` (base64url) comes from the worker (`passkeyChallenge`); the worker checks the returned proof, so the page's own check below is only a UX guard. */
+  private async assert(allow: Uint8Array | ArrayBuffer, transports?: string[], signal?: AbortSignal, workerChallenge?: string): Promise<{ secret: string; proof: PasskeyProof }> {
+    const challenge = workerChallenge ? fromB64url(workerChallenge) : random32();
     const res = await this.credentials.get({ publicKey: { challenge, allowCredentials: [{ id: allow, type: 'public-key', ...(transports ? { transports } : {}) }], userVerification: 'required', timeout: 60_000, extensions: { prf: { eval: { first: PRF_SALT } } } }, ...(signal ? { signal } : {}) });
     if (!res) throw new BiometricsError('Auth error.', 'no_result');
     if (!this.challengeMatches(challenge, res)) throw new BiometricsError('Invalid challenge.', 'bad_challenge');
     const out = prfOf(res); if (!out) throw prfMissing();
-    try { return toHex(out); } finally { out.fill(0); }
+    try { return { secret: toHex(out), proof: proofOf(res) }; } finally { out.fill(0); }
   }
 
   /** Confirms the fresh credential evaluates PRF and returns the derived secret (to seal the vault keys under). */
-  async verify({ credential }: { credential: any }): Promise<{ secret: string }> {
-    return { secret: await this.assert(credential.rawId, credential.response?.getTransports?.()) };
+  async verify({ credential }: { credential: any }, challenge?: string): Promise<{ secret: string; proof: PasskeyProof }> {
+    return this.assert(credential.rawId, credential.response?.getTransports?.(), undefined, challenge);
   }
 
-  async login(credentialIdHex: string): Promise<{ secret: string }> {
+  async login(credentialIdHex: string, challenge?: string): Promise<{ secret: string; proof: PasskeyProof }> {
     Biometrics.abortController?.abort();
     const ac = new AbortController(); Biometrics.abortController = ac;
-    return { secret: await this.assert(fromHex(credentialIdHex), undefined, ac.signal) };
+    return this.assert(fromHex(credentialIdHex), undefined, ac.signal, challenge);
   }
 
   /** Legacy (pre-PRF) credential: returns the user handle. Only used to let a password-less legacy wallet add a password. */

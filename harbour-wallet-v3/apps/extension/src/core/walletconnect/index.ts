@@ -11,7 +11,7 @@ import { normalizeOrigin } from '../provider/origin';
 export const SOLANA_MAINNET_CAIP = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 /** Solana devnet (CAIP-2: first 32 characters of the devnet genesis hash). Signing requests carry it to the worker, which simulates on devnet. */
 export const SOLANA_DEVNET_CAIP = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
-export const EVM_METHODS_SUPPORTED = ['personal_sign', 'eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4', 'eth_sendTransaction', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset'] as const;
+export const EVM_METHODS_SUPPORTED = ['personal_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4', 'eth_sendTransaction', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset'] as const;
 export const SOLANA_METHODS_SUPPORTED = ['solana_signMessage', 'solana_signTransaction'] as const;
 export const EVENTS_SUPPORTED = ['chainChanged', 'accountsChanged'] as const;
 /** WalletConnect specification error codes (https://specs.walletconnect.com/2.0/specs/clients/sign/error-codes). */

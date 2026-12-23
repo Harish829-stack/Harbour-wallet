@@ -6,7 +6,7 @@
 import type { HandlerMap, HandlerCtx, Msg } from './types';
 import { local, session, KEYS } from '../../core/storage';
 import { validatePassword } from '../../core/passwordPolicy';
-import { removePasskey, enrollPasskey } from '../../core/passkeyService';
+import { removePasskey, enrollPasskey, verifyEnrolmentProof } from '../../core/passkeyService';
 import { readQrStage, clearQrStage, qrCodeCheck } from '../qrStage';
 import { armLockTimer } from '../settingsService';
 import { ALL_CHAINS, chainById } from '../../core/chains/index';
@@ -129,7 +129,7 @@ export const handlers: HandlerMap = {
   async onboardingSecure(m, ctx) {
     if (busy) return { ok: false, error: 'WALLET_CREATION_IN_PROGRESS' };
     if (m.generatedPassword === true) return { ok: false, error: 'INVALID_WALLET_INPUT' };
-    const passkey = m.passkey && typeof m.passkey === 'object' ? { secret: String(m.passkey.secret ?? ''), credentialId: String(m.passkey.credentialId ?? '') } : null;
+    const passkey = m.passkey && typeof m.passkey === 'object' ? { secret: String(m.passkey.secret ?? ''), credentialId: String(m.passkey.credentialId ?? ''), key: { publicKey: m.passkey.publicKey, alg: m.passkey.alg }, proof: m.passkey.proof } : null;
     const password: unknown = m.password;
     if (typeof password !== 'string' || !validatePassword(password).valid) return { ok: false, error: 'INVALID_WALLET_INPUT' };
     busy = true;
@@ -141,7 +141,7 @@ export const handlers: HandlerMap = {
         await dropVaultKeys(); pending.clear();
       }
       const v = await ensureVault(ctx, password); if (v.error) return { ok: false, error: v.error };
-      if (passkey) { try { await enrollPasskey(passkey.secret, passkey.credentialId, false); } catch (e: any) { await dropVaultKeys(); return { ok: false, error: e?.message || 'Could not save biometrics' }; } }
+      if (passkey) { try { await enrollPasskey(passkey.secret, passkey.credentialId, false, await verifyEnrolmentProof(passkey.proof, passkey.credentialId, passkey.key)); } catch (e: any) { await dropVaultKeys(); return { ok: false, error: e?.message || 'Could not save biometrics' }; } }
       await armLockTimer().catch(() => {});
       return { ok: true };
     } catch (e: any) { await dropVaultKeys().catch(() => {}); return { ok: false, error: e?.message || 'Could not secure the wallet' }; }

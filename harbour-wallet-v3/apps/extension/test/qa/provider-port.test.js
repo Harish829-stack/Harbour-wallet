@@ -9,6 +9,7 @@ import fc from 'fast-check';
 import { verifyMessage, verifyTypedData, keccak256, toHex } from 'viem';
 import { harness, PASSWORD, PHRASE_ABOUT } from './harness.mjs';
 import { fakeClock } from './known-bug.mjs';
+import { softAuthenticator, enrolment } from '../helpers/webauthn.js';
 
 const H = await harness(`
   import './background/index';
@@ -277,23 +278,27 @@ test('T-DAPP-058 (worker): pending store limits per origin and in total are enfo
 
 test('T-SIG-041: with biometric approval on, providerResolve(approve) without a fresh proof bound to that request is refused', async () => {
   await send({ type: 'revealAuth', method: 'password', password: PASSWORD, purpose: 'manage' });
-  assert.equal((await send({ type: 'passkeyEnroll', secret: 'ab'.repeat(32), credentialId: 'cd' })).ok, true);
+  // L-01: every biometric step carries a real assertion over the worker's single-use challenge
+  const auth = await softAuthenticator({ rpId: 'test' }); const challenge = async () => (await send({ type: 'passkeyChallenge' })).challenge;
+  const bioProof = async (id, secret) => send({ type: 'providerBioProof', id, secret, proof: await auth.proof(await challenge()) });
+  assert.equal((await send({ type: 'passkeyEnroll', ...(await enrolment(auth, await challenge(), 'ab'.repeat(32))) })).ok, true);
   assert.equal((await send({ type: 'providerPrefs', biometricApproval: true })).prefs.biometricApproval, true);
   const p = page('https://bio.example'); await connect(p);
   const id = await p.req('evm', 'personal_sign', ['0x6869', ADDR0], { wait: false });
   const it = await pendingOne(); assert.ok(it);
   const r = await approve(it.id); assert.equal(r.needsBio, true);
-  assert.equal((await send({ type: 'providerBioProof', id: it.id, secret: 'ef'.repeat(32) })).ok, false, 'wrong secret');
+  assert.equal((await bioProof(it.id, 'ef'.repeat(32))).ok, false, 'wrong secret');
+  assert.equal((await send({ type: 'providerBioProof', id: it.id, secret: 'ab'.repeat(32) })).ok, false, 'L-01: the right secret without a fresh assertion');
   const other = await p.req('evm', 'personal_sign', ['0x6868', ADDR0], { wait: false }); const it2 = await pendingOne((x) => x.id !== it.id);
-  assert.equal((await send({ type: 'providerBioProof', id: it2.id, secret: 'ab'.repeat(32) })).ok, true, 'proof for the OTHER request');
+  assert.equal((await bioProof(it2.id, 'ab'.repeat(32))).ok, true, 'proof for the OTHER request');
   assert.equal((await approve(it.id)).needsBio, true, 'a proof bound to another request does not count');
   const clk = fakeClock();
   try {
-    assert.equal((await send({ type: 'providerBioProof', id: it.id, secret: 'ab'.repeat(32) })).ok, true);
+    assert.equal((await bioProof(it.id, 'ab'.repeat(32))).ok, true);
     clk.advance(60_001);
     assert.equal((await approve(it.id)).needsBio, true, 'expired proof');
   } finally { clk.restore(); }
-  await send({ type: 'providerBioProof', id: it.id, secret: 'ab'.repeat(32) });
+  assert.equal((await bioProof(it.id, 'ab'.repeat(32))).ok, true);
   await approve(it.id);
   assert.ok((await p.waitRes(id)).result, 'fresh proof for this request → signed');
   await reject(it2.id); await p.waitRes(other);

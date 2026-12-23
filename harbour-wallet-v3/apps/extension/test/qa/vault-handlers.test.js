@@ -5,6 +5,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { harness, PASSWORD, PHRASE_ABOUT, PHRASE_LEGAL, CHEAP_ARGON2, allStrings } from './harness.mjs';
+import { softAuthenticator, enrolment } from '../helpers/webauthn.js';
 import { fakeClock } from './known-bug.mjs';
 import commonPasswords from '../../src/core/commonPasswords.json' with { type: 'json' };
 
@@ -190,7 +191,12 @@ test('T-KEY-049: invalid createWallet input is refused with INVALID_WALLET_INPUT
 
 test('T-KEY-051: a failing biometric enrolment during createWallet drops the vault keys (no vault nobody can open)', async () => {
   const c = H.ctx();
-  const r = await W.createWallet({ type: 'createWallet', password: PASSWORD, mnemonic: PHRASE_ABOUT, passkey: { secret: 'not-hex', credentialId: 'aa' } }, c);
+  // L-01: an enrolment without the credential's public key and a valid assertion is refused before any vault is written
+  const noKey = await W.createWallet({ type: 'createWallet', password: PASSWORD, mnemonic: PHRASE_ABOUT, passkey: { secret: 'ab'.repeat(32), credentialId: 'aa' } }, c);
+  assert.equal(noKey.ok, false); assert.match(noKey.error, /public key/); assert.equal(await c.vault.exists(), false);
+  // a verified credential whose PRF secret is malformed: the vault that was just created is dropped again
+  const auth = await softAuthenticator({ rpId: 'test' });
+  const r = await W.createWallet({ type: 'createWallet', password: PASSWORD, mnemonic: PHRASE_ABOUT, passkey: await enrolment(auth, (await W.passkeyChallenge({}, c)).challenge, 'not-hex') }, c);
   assert.deepEqual(r, { ok: false, error: 'INVALID_PASSKEY_SECRET' });
   assert.equal(await c.vault.exists(), false);
   for (const k of [M.KEYS.VAULT, M.KEYS.PBKDF2, M.KEYS.VAULT_ID]) assert.equal(await M.local.get(k), undefined, k);

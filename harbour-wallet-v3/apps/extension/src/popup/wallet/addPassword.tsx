@@ -4,7 +4,7 @@ import { Btn } from './ui';
 import { PasswordField } from '../design/components';
 import { PasswordMeter, passwordStrength, EMPTY_STRENGTH, type PasswordStrength } from '../onboarding/FlowFrame';
 import { validatePassword } from '../../core/passwordPolicy';
-import { Biometrics, isUserCancel } from '../../core/passkey';
+import { Biometrics, isUserCancel, workerChallenge } from '../../core/passkey';
 import { useSecretField } from '../secureField';
 import { loadPasskeyStatus } from '../biometricsUi';
 
@@ -21,9 +21,9 @@ export const AddPassword: React.FC<{ bg: (m: any) => Promise<any>; name: string;
     try {
       const st = await loadPasskeyStatus(bg);
       if (!st.enabled || !st.credentialId) throw new Error('Biometrics are not set up on this wallet.');
-      const b = new Biometrics(); const { secret } = st.legacy ? await b.legacyLogin(st.credentialId) : await b.login(st.credentialId);
+      const b = new Biometrics(); const { secret, proof } = st.legacy ? { ...(await b.legacyLogin(st.credentialId)), proof: undefined } : await b.login(st.credentialId, await workerChallenge(bg));
       const password = pw.take(); confirm.clear(); setMeta(EMPTY);
-      const r = await bg({ type: 'passkeyAddPassword', password, secret });
+      const r = await bg({ type: 'passkeyAddPassword', password, secret, proof });
       if (!r?.ok) throw new Error(r?.error === 'LOCKED' ? 'Unlock Harbour first.' : r?.error === 'INVALID_WALLET_INPUT' ? 'Choose a valid password and try again.' : r?.error || 'Could not add a password.');
       setDone(true); setTimeout(onDone, 900);
     } catch (x: any) { if (!isUserCancel(x)) setErr(x?.message || 'Could not add a password.'); }

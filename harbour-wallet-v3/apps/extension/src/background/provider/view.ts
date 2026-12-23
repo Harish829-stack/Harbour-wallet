@@ -23,6 +23,15 @@ import type { EvmNetwork } from './networks';
 import type { RpcCall } from './rpc';
 import type { Signer } from './service';
 import { codeKind } from '../../core/evmCode';
+import { chainByEvmId } from '../../core/chains/index';
+
+/** L-03: a site-supplied network whose chain ID belongs to a chain Harbour knows (but does not ship) is compared with that chain's real
+ *  name and symbol, so a look-alike network for a real-value chain is called out before it is added. */
+export function knownChainCheck(chainId: number, network: { name?: string; symbol?: string }): { knownChain: { name: string; symbol: string; testnet: boolean } | null; mismatch: boolean } {
+  const k = chainByEvmId(chainId); if (!k) return { knownChain: null, mismatch: false };
+  const mismatch = String(network.symbol ?? '').trim().toUpperCase() !== String(k.symbol ?? '').trim().toUpperCase();
+  return { knownChain: { name: k.name, symbol: k.symbol, testnet: !!k.testnet }, mismatch };
+}
 
 export interface ViewDeps { perms: PermissionStore; rpc: RpcCall; networks: { list(): EvmNetwork[]; get(id: number): EvmNetwork | undefined }; signer: Signer; kv: KV; fetch?: typeof fetch; tokenMeta(chainId: number, addr: string): Promise<{ symbol: string; name: string; decimals: number } | null>; probeChainId(url: string): Promise<number>; solRpc?: (method: string, params: unknown[], network?: 'solana' | 'solana-devnet') => Promise<any>;
   /** Fallback asset-change preview from the Harbour backend (null when unsupported for the chain). */
@@ -84,7 +93,8 @@ async function buildRawView(p: PendingRequest, d: ViewDeps): Promise<any> {
       if (existing) return { ...base, alreadyAdded: true, network: netView(existing) };
       // The site picked this RPC URL: do not contact it until the user approves (the check runs in the approve step).
       const check = { ok: true, deferred: true };
-      return { ...base, known: false, network: { chainId: id, ...network }, rpcCheck: check };
+      const kc = knownChainCheck(id, network ?? {});
+      return { ...base, known: false, network: { chainId: id, ...network }, rpcCheck: check, knownChain: kc.knownChain, ...(kc.mismatch ? { warnings: ['knownChainMismatch'] } : {}) };
     }
     case 'watchAsset': {
       const { asset, chainId: cid } = p.params; const meta = await d.tokenMeta(cid, asset.address);
@@ -199,6 +209,8 @@ async function txView(p: PendingRequest, d: ViewDeps) {
   if (!tx.to) warnings.add('contractCreation');
   if (tx.to && /^0x0{40}$/i.test(tx.to)) warnings.add('zeroAddress');
   if (tx.nonce) warnings.add('customNonce');
+  // L-03: on a network the user or a site added, the balances, simulation and token names below come from that network's own RPC.
+  if (net.custom) warnings.add('customNetwork');
   // contract?
   // EIP-7702 smart accounts are wallets: not "a contract", but calling them with data is legitimate (no data-to-wallet warning).
   let isContract: boolean | null = null; let delegated = false;
